@@ -50,7 +50,7 @@ __pycache__/
 /docs/*
 !/docs/assets/
 /docs/assets/*
-!/docs/assets/ginyu-hero.png
+!/docs/assets/easy-session-hero.png
 !/.github/
 /.github/*
 !/.github/ISSUE_TEMPLATE/

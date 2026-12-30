@@ -1,4 +1,4 @@
-![基纽队长在 Codex、Claude Code 和 Antigravity 之间交换编程会话上下文](docs/assets/ginyu-hero.png)
+![EasySession 封面，基纽队长借流动的光带在 Codex、Claude Code 和 Antigravity 之间交换会话上下文](docs/assets/easy-session-hero.png)
 
 <sub>原创同人致敬插画。本项目与《龙珠》及其权利方无关联，亦未获其背书。</sub>
 
@@ -36,4 +36,4 @@ open dist/EasySession.app
 
 跨工具只读检索的思路参考 [Wake](https://github.com/iAmCorey/Wake)。本项目为独立实现，没有引入 Wake 源码或依赖。
 
-代码和配套文档采用 [MIT 许可](LICENSE)。README 同人封面不在此许可范围内。角色、商标及其他第三方权益归各自权利人所有，本项目不主张或授予这些权益。
+本项目的源代码及作者有权授权的配套文档采用 [MIT 许可](LICENSE)。README 同人封面不在此许可范围内。角色、品牌、商标及其他第三方权益归各自权利人所有，本项目不主张或授予这些权益。
