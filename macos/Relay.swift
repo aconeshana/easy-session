@@ -40,11 +40,47 @@ func run(_ input:Object,report:@escaping(String)->Void) throws -> Any {
     return try JSONSerialization.jsonObject(with:data)
 }
 @MainActor final class Store: ObservableObject {
+    @Published var theme=AppTheme.saved {
+        didSet {
+            AppTheme.preferences?.set(theme.rawValue,forKey:"appearanceMode")
+            theme.apply()
+        }
+    }
     @Published var rows=[Object]()
+    @Published var sourceFolder=""
     @Published var row=Object()
     @Published var plan=Object()
+    @Published var initialInput=""
     @Published var receipt=Object()
     @Published var eventIDs=Set<Int>()
+    @Published var draft=""
+    @Published var revised:Object=[:]
+    var windowPlan:Object {
+        if !excluded.isEmpty {return revised}
+        return (plan["plans"] as? Object)?[target] as? Object ?? [:]
+    }
+    @Published var showingSummary=false
+    @Published var wantsSummary=false
+    @Published var options=Object()
+    @Published var draftEngine=""
+    @Published var manualSummary=""
+    var summaryRequired:Bool{windowPlan.yes("requiresReview")}
+    func resetSummary(){
+        showingSummary=false;wantsSummary=false;draft="";draftEngine="";manualSummary="";options=[:]
+    }
+    func enterSummary(){
+        showingSummary=true
+        if !shots {options=[:];checkpoint(optionsOnly:true)}
+    }
+    func checkpoint(optionsOnly:Bool=false,engine:String=""){
+        let generate = !engine.isEmpty
+        request(["op":generate ? "checkpointRecap":"window","sourceHash":plan.s("sourceHash"),"target":target,"version":plan.s("version"),"row":row,"exclude":Array(excluded),"summaryOptions":optionsOnly,"confirm":generate,"summaryEngine":engine,"confirmedEngine":engine,"evidence":options.s("evidence")]){result in
+            guard let result=result as? Object else{return}
+            if generate{self.draftEngine=engine;self.draft=result.s("draft")}
+            else if optionsOnly{self.options=result}
+            else{self.revised=result}
+        }
+    }
     @Published var excluded=Set<Int>()
     @Published var busy=false
     @Published var error=""
@@ -56,8 +92,6 @@ func run(_ input:Object,report:@escaping(String)->Void) throws -> Any {
 
     @Published var stages=[String]()
     @Published var job=""
-    @Published var settings=false
-    @Published var ai=false
     @Published var cancelSent=false
     func cancel(){
         guard !job.isEmpty else{return}
@@ -77,7 +111,15 @@ func run(_ input:Object,report:@escaping(String)->Void) throws -> Any {
         error=""
         DispatchQueue.global(qos:.userInitiated).async {
             let result:Any
-            do {result=try run(input){note in DispatchQueue.main.async{if self.job==token {self.stages.append(note)}}}} catch {result=["error":error.localizedDescription]}
+            do {
+                if input.s("op") == "history" {
+                    result = try HistoryLoader.read(input)
+                } else {
+                    result = try run(input) { note in
+                        DispatchQueue.main.async { if self.job == token { self.stages.append(note) } }
+                    }
+                }
+            } catch { result = ["error":error.localizedDescription] }
             DispatchQueue.main.async {
                 self.busy=false
                 self.job=""
@@ -95,6 +137,27 @@ func run(_ input:Object,report:@escaping(String)->Void) throws -> Any {
             try? note.write(to:file,atomically:true,encoding:.utf8)
             NSApp.terminate(nil)
         }
+        guard MessageSelection.state(total:0,excluded:[]) == .off,
+              MessageSelection.state(total:2,excluded:[]) == .on,
+              MessageSelection.state(total:2,excluded:[1]) == .mixed,
+              MessageSelection.state(total:2,excluded:[0,1]) == .off,
+              MessageSelection.toggled(total:2,excluded:[]) == [0,1],
+              MessageSelection.toggled(total:2,excluded:[1]).isEmpty,
+              MessageSelection.toggled(total:2,excluded:[0,1]).isEmpty else {finish("selection failed");return}
+        let events:[Object]=(0..<435).map {["seq":$0,"action":["type":"read"],"eligible":true,"index":1,"userIndex":0,"resultIndex":2]}
+        let choices=EventChoices(events:events,target:"Codex Desktop",excluded:[])
+        guard choices.defaults==Set(0..<435),
+              EventChoices(events:events,target:"agy",excluded:[]).defaults.isEmpty,
+              [0,1,2].allSatisfy({EventChoices(events:events,target:"Codex Desktop",excluded:[$0]).allowed.isEmpty})
+              else{finish("event defaults failed");return}
+        guard SummaryStep.engines("AG App")==["agy","Codex","Claude"],
+              SummaryStep.engines("Claude").first=="Claude",
+              SummaryStep.engines("Codex").first=="Codex" else {finish("summary order failed");return}
+        guard AppTheme.system.scheme == nil, AppTheme.light.scheme == .light,
+              AppTheme.dark.scheme == .dark,
+              Steps(step:2,withSummary:true,showingSummary:true).current==3,
+              Steps(step:3,withSummary:true).current==4,
+              Steps(step:3).current==3 else{finish("theme or summary steps failed");return}
         let fixture=Store()
         fixture.tools=[["src":"Codex","target":true],["src":"agy","target":true]]
         for pair in [("Codex","/one/demo"),("Codex","/two/demo"),("Codex",""),("agy","/one/demo")] {
@@ -109,16 +172,21 @@ func run(_ input:Object,report:@escaping(String)->Void) throws -> Any {
             let count=(all as? [Object])?.count ?? 0
             self.request(["op":"sample"]) {sample in
                 let row=sample as! Object
-                self.row=row
-                self.request(["op":"preview","row":row]) {p in
-                    self.plan=p as! Object
-                    guard let items=self.plan["items"] as? [[String]],items.count==2,items[0][1].contains("LIME74") else {finish("Preview error");return}
+                self.row=row;self.sourceFolder=row.s("cwd");self.target="agy"
+                self.request(["op":"history","row":row]) {history in
+                    guard let value=history as? Object,let timeline=value["timeline"] as? [Object],timeline.count==1,
+                          timeline[0].s("input").contains("LIME74"),value["items"]==nil,
+                          value.s("historyVersion")==HistoryLoader.version(row.s("path")) else {finish("History error");return}
+                    self.plan=value
+                    self.preparePlan {
+                    guard let roots=self.plan["destinationRoots"] as? Object,roots.s("agy").hasSuffix("/SessionRelay"),let items=self.plan["items"] as? [[String]],items.count==2,items[0][1].contains("LIME74") else {finish("Preview error");return}
                     self.request(["op":"create","row":row,"target":"agy","version":self.plan.s("version")]){res in
                         self.receipt=res as! Object
                         self.request(["op":"undo","key":self.receipt.s("key")]){out in
                             let state=(out as! Object).s("state")
-                            finish("Project grouping + ordering + switching + status icon + quick filter OK | Catalog "+String(count)+" | preview 2 | AG App fixture -> agy | "+state)
+                            finish("Lazy history + plan + theme + engine order OK | Project grouping + ordering + switching + status icon + quick filter OK | Catalog "+String(count)+" | preview 2 | AG App fixture -> agy | "+state)
                         }
+                    }
                     }
                 }
             }
@@ -186,24 +254,32 @@ func run(_ input:Object,report:@escaping(String)->Void) throws -> Any {
     func quick(_ text:String,_ src:String)->[Object] {
         Array(rows.lazy.filter{r in r.s("bucket")=="active" && !r.yes("native") && (src=="" || src==r.s("src")) && r.matches(text)}.prefix(6))
     }
-    func select(_ r:Object,_ destination:String=""){
+    func select(_ r:Object,_ destination:String="", initial:ListPreview? = nil){
         guard !busy,!panel else{return}
-        row=r;plan=[:];eventIDs=[];excluded=[];command="";receipt=[:];error=""
+        sourceFolder=r.s("cwd");row=r;openedThread="";confirmedThread="";draft="";revised=[:];plan=[:];eventIDs=[];excluded=[];command="";receipt=[:];error=""
         step=destination.isEmpty ? 0:1
-        ai=false;desktop=true
+        resetSummary();desktop=true
         target=destination.isEmpty ? (r.s("src")=="Codex" ? "Claude":"Codex"):destination
         panel=true
-        request(["op":"preview","row":r]){self.plan=$0 as? Object ?? [:];self.ai=self.cache["fields"] != nil && !self.cache.yes("stale");self.desktop=self.plan.yes("desktop")}
+        initialInput=""
+        if destination.isEmpty {
+            if let initial, initial.source == PreviewSource(r), HistoryLoader.version(r.s("path")) == initial.source.version {
+                initialInput = String(initial.full.prefix(1024))
+            }
+            loadHistory()
+            return
+        }
+        request(["op":"preview","row":r]){self.plan=$0 as? Object ?? [:];self.desktop=self.plan.yes("desktop")}
     }
     func showReceipt(_ r:Object){
-        openedThread="";confirmedThread="";receipt=r;command="";error="";step=4;panel=true
+        resetSummary();plan=[:];revised=[:];openedThread="";confirmedThread="";receipt=r;command="";error="";step=4;panel=true
     }
     func resume(_ r:Object){
         if r.s("src")=="AG App" {
             NSWorkspace.shared.openApplication(at:URL(fileURLWithPath:"/Applications/Antigravity.app"),configuration:.init()){_,_ in}
             return
         }
-        row=r;plan=[:];receipt=[:];command="";launcher="";step = -1;panel=true
+        sourceFolder=r.s("cwd");row=r;draft="";revised=[:];plan=[:];receipt=[:];command="";launcher="";step = -1;panel=true
         request(["op":"sourcePreview","row":r]){self.command=($0 as? Object)?.s("command") ?? ""}
     }
     func organize(_ r:Object,_ action:String,_ confirmed:Bool=false){
@@ -218,8 +294,6 @@ func run(_ input:Object,report:@escaping(String)->Void) throws -> Any {
             }
         }
     }
-    var cache:Object {plan["cache"] as? Object ?? [:]}
-    var summary:Object {(ai ? cache["fields"]:plan["local"]) as? Object ?? [:]}
     @Published var openedThread=""
     @Published var confirmedThread=""
     func openThread(_ r:Object) {
@@ -234,23 +308,22 @@ func run(_ input:Object,report:@escaping(String)->Void) throws -> Any {
         receipt=result as? Object ?? [:]
         step=4
         openThread(receipt)
+        if receipt.yes("desktop"), !openedThread.isEmpty, openedThread==receipt.s("id"), error.isEmpty {
+            panel=false
+            feedback="已请求打开 Codex。请在项目下核对会话，必要时到迁移记录恢复关联。"
+        }
     }
     func send(_ to:String) {
         guard !busy else{return}
-        step=3;dirty=true
-        request(["op":"create","row":row,"target":to,"version":plan.s("version"),"events":Array(eventIDs),"exclude":Array(excluded),"desktopImport":desktop && to=="Codex"]) {self.deliver($0)}
+        showingSummary=false;step=3;dirty=true
+        request(["op":"create","row":row,"target":to,"draft":draft,"includeSummary":wantsSummary,"sourceHash":plan.s("sourceHash"),"version":plan.s("version"),"events":Array(eventIDs),"exclude":Array(excluded),"desktopImport":desktop && to=="Codex"]) {self.deliver($0)}
     }
     func retry(_ r:Object){
         request(["op":"retrySource","key":r.s("key")]){result in
             if let row=result as? Object {self.panel=false;DispatchQueue.main.asyncAfter(deadline:.now()+0.5){self.select(row,"Codex")}}
         }
     }
-    func ask(_ config:Object){
-        request(["op":"recap","row":row,"payload":plan.s("payload"),"settings":config,"version":plan.s("version")]){result in
-            self.plan["cache"]=result
-            self.ai=true;self.dirty=true
-        }
-    }
+
 }
 extension Dictionary where Key==String,Value==Any {
     func yes(_ k:String)->Bool { self[k] as? Bool ?? false }
@@ -265,16 +338,17 @@ extension Dictionary where Key==String,Value==Any {
 }
 struct Inspector:View {
     @ObservedObject var data:Store
-    @State var confirm=false
     @State var withdraw=false
+    @State var advanced=false
+    @State var copied=false
     var body:some View {
         VStack(alignment:.leading,spacing:18){
             HStack{
-                if data.step>0 {Steps(step:data.step,desktop:data.receipt.yes("desktop") || (data.step<4 && data.target=="Codex" && data.desktop))}
+                if data.step>0 {Steps(step:data.step,desktop:data.receipt.yes("desktop") || (data.step<4 && data.target=="Codex" && data.desktop),withSummary:data.showingSummary || data.wantsSummary || (data.step>=2 && data.summaryRequired),showingSummary:data.showingSummary)}
                 else {Label(data.step==0 ? "会话概览":"继续会话",systemImage:"text.bubble").font(.headline)}
                 Spacer()
                 if data.busy {ProgressView().controlSize(.small)}
-                if data.busy && (data.step==0 || (data.step==3 && data.stages.count<=3 || data.stages.last?.contains("确认文件夹信任")==true)){
+                if data.busy && (data.showingSummary || data.step==0 || (data.step==3 && data.stages.count<=3 || data.stages.last?.contains("确认文件夹信任")==true)){
                     Button(data.cancelSent ? "取消中":"取消"){data.cancel()}.disabled(data.cancelSent)
                 }
                 Button{data.panel=false}label:{Image(systemName:"xmark.circle.fill").font(.title2)}.buttonStyle(.plain).keyboardShortcut(.cancelAction).disabled(data.busy)
@@ -284,7 +358,7 @@ struct Inspector:View {
             else if !data.command.isEmpty {
                 Text(data.row.s("title")).font(.title2.bold())
                 Text("在终端中执行以下命令会打开原会话。新消息将保存在源工具中。")
-                Text(data.command).font(.body.monospaced()).textSelection(.enabled).padding().background(.quaternary,in:RoundedRectangle(cornerRadius:12))
+                Text(data.command).font(.body.monospaced()).textSelection(.enabled).padding().frost(8)
                 if data.row.s("src")=="Claude" {
                     Text("标准 claude 需先认证。请避免使用跳过权限检查的脚本。").foregroundStyle(.orange)
                     Button("选择可信的无跳权启动器…"){
@@ -303,11 +377,15 @@ struct Inspector:View {
                     data.request(["op":"sourcePreview","row":data.row,"launch":true,"launcher":data.launcher,"confirm":data.command]){value in
                         if let obj=value as? Object,!NSWorkspace.shared.open(URL(fileURLWithPath:obj.s("script"))){data.error="无法打开终端，请复制命令"}
                     }
-                }.buttonStyle(.borderedProminent)
+                }.buttonStyle(StoneButton(primary:true))
                 Button("复制继续命令"){NSPasteboard.general.clearContents();NSPasteboard.general.setString(data.command,forType:.string)}
             } else if !data.plan.isEmpty {Journey(data:data).disabled(data.busy)}
+            else if data.busy && !data.initialInput.isEmpty {
+                ScrollView { Readable(data.initialInput).font(.system(size:15)).lineSpacing(4) }
+            }
+            else if data.busy {Text("正在加载对话与历史事件…").foregroundStyle(Stone.muted)}
             Spacer(minLength:0)
-        }.padding(24).frame(width:770,height:650).background(Color(nsColor:.windowBackgroundColor)).interactiveDismissDisabled(data.busy)
+        }.padding(24).frame(width:770,height:650).background(Stone.canvas).buttonStyle(StoneButton()).tint(accent).interactiveDismissDisabled(data.busy)
     }
     func readable(_ message:String)->String {
         guard message.hasPrefix("[历史资料"),let start=message.firstIndex(of:"{"),
@@ -324,7 +402,6 @@ struct Inspector:View {
                     HStack{
                         if r.yes("listed") && r.s("state")=="已回读" {
                             Button("打开项目目录"){data.request(["op":"workspace","key":r.s("key")]){_ in}}
-                            Button(data.openedThread==r.s("id") ? "重新打开原会话":"打开 Codex 桌面版"){data.openThread(r)}.buttonStyle(.borderedProminent)
                         }
                         if !r.s("id").isEmpty && r.s("state") != "已撤回" {
                             Button("核验并恢复项目关联"){data.request(["op":"verifyDesk","key":r.s("key")]){data.deliver($0);data.dirty=true}}
@@ -334,33 +411,129 @@ struct Inspector:View {
                         let folder=(r.s("cwd") as NSString).lastPathComponent
                         VStack(alignment:.leading,spacing:10) {
                             Text(["项目",folder,r.s("suggestedTitle").isEmpty ? r.s("id"):r.s("suggestedTitle")].joined(separator:"   ›   ")).font(.headline).textSelection(.enabled)
-                            Text("在 Codex 展开项目，核对缩进的会话。若仍显示「暂无聊天」，稍候重新打开原会话；若目录缺失，请核验并恢复关联。").foregroundStyle(.secondary)
+                            Text("在 Codex 展开项目，核对缩进的会话。若仍显示「暂无聊天」，稍候重新打开原会话；若目录缺失，请核验并恢复关联。").foregroundStyle(Stone.muted)
                             if data.confirmedThread != r.s("id") {
                                 Button("我已在项目下看到这条会话"){data.confirmedThread=r.s("id")}
                             }
-                        }.padding(14).background(.quaternary,in:RoundedRectangle(cornerRadius:12))
+                        }.padding(14).frost(8)
                     }
                 } else if r.s("target")=="Codex" && r.s("state")=="已回读" {
                     Label("CLI 上下文，桌面端可能看不到历史",systemImage:"terminal")
                     Button("保留此副本，重新预览桌面导入…"){data.retry(r)}
                 }
     }
+    private var archived:Bool {
+        data.rows.contains{$0.s("src")=="Codex" && $0.s("id")==data.receipt.s("id") && $0.yes("native")}
+    }
+    private func launch(_ r:Object,terminal:Bool=false){
+        guard !data.shots else{return}
+        if r.yes("desktop") && !terminal {
+            data.openThread(r)
+            if !data.openedThread.isEmpty && data.openedThread==r.s("id") && data.error.isEmpty {data.panel=false}
+            else if data.error.isEmpty{data.error="请先核验项目关联。";advanced=true}
+            return
+        }
+        data.request(["op":"terminal","checkLaunch":true,"key":r.s("key"),"launcher":r.s("launcher"),"preview":r.s("command"),"tested":r.yes("tested")]) { value in
+            guard let script=(value as? Object)?.s("script"),!script.isEmpty,NSWorkspace.shared.open(URL(fileURLWithPath:script))
+            else {data.error="无法打开终端。请检查启动选项或复制命令。";advanced=true;return}
+            data.panel=false
+            data.feedback="已请求在终端打开。后续操作可从迁移记录继续。"
+        }
+    }
+    private func openAntigravity(_ r:Object){
+        guard !data.shots,!data.busy else{return}
+        let appURL=URL(fileURLWithPath:"/Applications/Antigravity.app")
+        guard FileManager.default.fileExists(atPath:appURL.path) else{data.error="未找到 Antigravity App。";return}
+        let open = {
+            NSWorkspace.shared.openApplication(at:appURL,configuration:.init()){_,err in
+                if err != nil {DispatchQueue.main.async{data.error="未能打开 Antigravity，请手动打开并核对项目。"}}
+            }
+        }
+        if r.yes("nativeVerified"){open();return}
+        data.request(["op":"appHandoff","key":r.s("key")]){value in
+            guard let result=value as? Object,result.s("cwd")==r.s("cwd"),!result.s("bootstrap").isEmpty else{data.error="转交内容不可用，请重新预览。";return}
+            let board=NSPasteboard.general
+            board.clearContents()
+            guard board.setString(result.s("bootstrap"),forType:.string) else{data.error="未能复制转交内容。";return}
+            copied=true
+            open()
+        }
+    }
+    private func copyHandoff(_ r:Object){
+        guard let s=try? String(contentsOfFile:r.s("path"),encoding:.utf8),!s.isEmpty else{data.error="无法读取交接文件。";return}
+        NSPasteboard.general.clearContents()
+        copied=NSPasteboard.general.setString(s,forType:.string)
+        data.error=copied ? "":"未能复制交接内容。"
+    }
     var result:some View {
         let r=data.receipt
-        return ScrollView {
-            VStack(alignment:.leading,spacing:18){
-                HStack {Badge(src:r.s("src"));Text(r.s("src"));Image(systemName:"arrow.right");Badge(src:r.s("target"));Text(r.s("target"))}.font(.title2.bold())
-                if r.yes("desktop") && r.s("state")=="已回读" {
-                    let verified=data.confirmedThread==r.s("id")
-                    Label(verified ? "你已确认项目下的会话":"桌面项目树待确认",systemImage:verified ? "checkmark.circle.fill":"sidebar.left")
-                        .font(.title3.bold()).foregroundStyle(verified ? Color.teal:Color.orange)
-                } else {Text(r.s("state")).foregroundStyle(r.s("state").contains("未") ? Color.orange:Color.teal).font(.title3.bold())}
-                if !r.s("suggestedTitle").isEmpty && !r.yes("desktop") {
-                    Text(r.yes("nativeTitle") ? "会话标题" : "建议标题 · 仅储存在本地收据").font(.caption).foregroundStyle(.secondary)
-                    Text(r.s("suggestedTitle")).textSelection(.enabled)
-                }
+        let tool=r.s("target")
+        let app=tool=="AG App" && r.s("handoff")=="app"
+        let name=app ? "Antigravity App" : tool=="Claude" ? "Claude Code":tool=="agy" ? "Antigravity CLI":r.yes("desktop") ? "Codex Desktop":"Codex CLI"
+        let pending=tool=="agy" && r.s("agyID").isEmpty && !r.s("command").isEmpty
+        let ready = !archived && !r.s("command").isEmpty && (!r.yes("desktop") || (r.yes("listed") && r.s("state")=="已回读"))
+        return VStack(spacing:18){
+            ScrollView{
+                VStack(alignment:.leading,spacing:18){
+                    HStack(spacing:16){
+                        Badge(src:tool,size:48)
+                        VStack(alignment:.leading,spacing:5){
+                            Text(pending ? "交接文件已备好":archived ? "副本已归档":r.yes("desktop") && ready ? (data.confirmedThread==r.s("id") ? "已确认项目会话":"请在项目下核对会话"):r.s("state")=="已回读" ? "已核对目标会话":r.s("state")).font(.title2.bold())
+                            Text(r.s("cwd")).foregroundStyle(Stone.muted).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                        }
+                    }
+                    if !r.s("suggestedTitle").isEmpty{
+                        Text((r.yes("nativeTitle") ? "":"建议标题 · ")+r.s("suggestedTitle")).textSelection(.enabled)
+                    }
+                    if r.yes("reused"){Label(app ? "已沿用之前的转交记录":"已沿用之前的副本",systemImage:"arrow.clockwise")}
+                    if app {
+                        if r.yes("nativeVerified"){
+                            Label("已核对项目和首轮回复",systemImage:"checkmark.circle")
+                            Text(r.s("id")).textSelection(.enabled)
+                        } else {
+                            Text("打开时将复制转交内容到系统剪贴板。按 ⇧⌘K 选择上方项目，未列出时先添加此文件夹。新建会话后按 ⌘V，核对并发送。")
+                            Text("历史分片保留在本机。发送后由 App 创建新会话。").font(.caption).foregroundStyle(Stone.muted)
+                            HStack{
+                                Button("查看转交文件"){NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath:r.s("path"))])}
+                                Button("发送后核验会话"){data.request(["op":"verifyApp","key":r.s("key")]) {data.deliver($0);data.dirty=true}}
+                                if copied {Label("已复制",systemImage:"doc.on.clipboard")}
+                            }
+                        }
+                    }
+                    if pending{
+                        Text("复制后，在新会话粘贴并提出任务。提交后可回迁移记录关联。")
+                        HStack{
+                            Button(copied ? "已复制":"复制交接内容"){copyHandoff(r)}
+                            Button("查看文件"){NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath:r.s("path"))])}
+                        }
+                    }
+                    if (r["counts"] as? Object)?.number("整轮引用")==1 || (pending || app) && (r.yes("indexedOnly") || r.yes("statePartial")){
+                        Label("部分内容需按本机索引查看。",systemImage:"doc.text.magnifyingglass").foregroundStyle(.orange)
+                    }
+                    Divider()
+                    DisclosureGroup("迁移记录与高级选项",isExpanded:$advanced){
+                        VStack(alignment:.leading,spacing:14){
+                            if !r.s("path").isEmpty{
+                                Text(tool=="agy" || app ? "本机交接文件":"目标会话文件").font(.caption).foregroundStyle(Stone.muted)
+                                Text(r.s("path")).textSelection(.enabled)
+                            }
+                            management(r)
+                        }.padding(.top,12)
+                    }
+                }.frame(maxWidth:.infinity,alignment:.leading).padding(4)
+            }
+            HStack{
+                Button(app && !r.yes("nativeVerified") ? "关闭":"完成"){data.panel=false}
+                Spacer()
+                if app {Button("打开 Antigravity"){openAntigravity(r)}.controlSize(.large).buttonStyle(StoneButton(primary:true))}
+                if ready {Button("打开 "+name){launch(r)}.controlSize(.large).buttonStyle(StoneButton(primary:true))}
+            }
+        }.onAppear{advanced = (!ready && !app) || !data.error.isEmpty}
+        .onChange(of:data.error){_,err in if !err.isEmpty{advanced=true}}
+    }
+    @ViewBuilder func management(_ r:Object)->some View {
                 if r.number("eventCount")>0 {
-                    Label("历史事件 \(r.number("eventCount")) 项   ·   结构化读取 \(r.number("nativePairs")) 组   ·   其余为文字引用",systemImage:"list.bullet.rectangle")
+                    Label("历史事件 \(r.number("eventCount")) 项   ·   结构化工具 \(r.number("nativePairs")) 组   ·   其余为文字引用",systemImage:"list.bullet.rectangle")
                     Button("查看本地事件记录"){
                         if let id=UUID(uuidString:r.s("key")){NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath:NSHomeDirectory()+"/Library/Application Support/SessionRelay/"+id.uuidString.lowercased()+"/events.json")])}
                     }
@@ -385,35 +558,29 @@ struct Inspector:View {
                                 if panel.runModal() == .OK,let url=panel.url {chooseClaude(r,url.path,true)}
                             }
                         }
-                        Text("手选文件仅本次生效。请选择可信、原样转发参数的 Claude 启动器。受限选项仅提供 Read 和 Edit，脚本自身不受 CLI 限制。").font(.caption).foregroundStyle(.secondary)
+                        Text("手选文件仅本次生效。请选择可信、原样转发参数的 Claude 启动器。受限选项仅提供 Read 和 Edit，脚本自身不受 CLI 限制。").font(.caption).foregroundStyle(Stone.muted)
                     }
                     if r.s("target")=="agy" {
                         let editing=r["tested"] as? Bool ?? false
                         Button(editing ? "恢复默认启动方式":"仅本次使用沙箱并自动接受编辑"){
                             data.request(["op":"launchPreview","key":r.s("key"),"tested":!editing]) {data.receipt=$0 as? Object ?? [:]}
                         }
-                        Text("仅在可信目录启用自动接受编辑。").font(.caption).foregroundStyle(.secondary)
+                        Text("仅在可信目录启用自动接受编辑。").font(.caption).foregroundStyle(Stone.muted)
                     }
                     Text(r.s("command")).font(.system(.body,design:.monospaced)).textSelection(.enabled)
-                    Button("在终端打开"){
-                        data.request(["op":"terminal","key":r.s("key"),"launcher":r.s("launcher"),"preview":r.s("command"),"tested":r["tested"] as? Bool ?? false]) { value in
-                            if let obj=value as? Object, !NSWorkspace.shared.open(URL(fileURLWithPath:obj.s("script"))) {data.error="请改用复制启动命令"}
-                        }
-                    }.buttonStyle(.borderedProminent)
+                    if r.yes("desktop"){Button("在终端打开"){launch(r,terminal:true)}}
                     Button("复制启动命令"){
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(r.s("command"),forType:.string)
                     }
                     }}
                     if r.s("target")=="agy" && !r.s("agyID").isEmpty {
-                        Text("已按完整交接文本关联，可按 ID 恢复。撤回仅移走交接文本，保留 agy 会话。")
+                        Text("已关联，可按 ID 恢复。撤回仅移走交接入口，保留本地分片和 agy 会话。")
                         Text(r.s("agyID")).textSelection(.enabled)
                     } else if r.s("target")=="agy" {
-                        Text("仅生成本地文本。启动 agy 后自行审阅并粘贴可分享部分，再输入新任务。只有完整文本匹配才能关联新会话。请勿上传私人资料。")
                         Button("查找并关联已创建的 agy 会话"){
                             data.request(["op":"link","key":r.s("key")]) {data.deliver($0);data.dirty=true}
                         }
-                        Button("在 Finder 显示交接文件"){NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath:r.s("path"))])}
                     }
 
                     Divider()
@@ -423,8 +590,9 @@ struct Inspector:View {
                     } message:{Text("请先关闭目标会话。Codex 将归档，其他副本移入本机收据目录。")}
                 }
                 if data.rows.contains(where:{$0.s("src")=="Codex" && $0.s("id")==r.s("id") && $0.yes("native")}) {Label("副本已归档，请在 Codex 归档中恢复。",systemImage:"archivebox")}
-                Text("收据  "+r.s("key")).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
-            }.frame(maxWidth:.infinity,alignment:.leading)
-        }
+                if !r.s("manifest").isEmpty {
+                    Button("本地索引 · "+r.s("checkpointMode")+" · "+String(r.number("historyCount"))+" 条记录"){NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath:r.s("manifest"))])}
+                }
+                Text("收据  "+r.s("key")).font(.caption).foregroundStyle(Stone.muted).textSelection(.enabled)
     }
 }

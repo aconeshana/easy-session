@@ -91,6 +91,12 @@ func Choose(before, after []string, h History) string {
 func Register(e *Env, cwd string, h History) string {
 	list := func() []string { c := Start(e.Exe, e.Home, nil); defer c.Close(); return Candidates(c, cwd) }
 	before := list()
+	// The same registered workspace was verified during an earlier import.
+	// Avoid taking focus when it is still the only exact directory match.
+	if len(before) == 1 && before[0] == h.Known && h.Known != "" {
+		e.Check()
+		return h.Known
+	}
 	e.Progress("打开项目目录 · 请在 Codex 中核对并确认文件夹信任")
 	e.Check()
 	Open(e, cwd)
@@ -110,13 +116,14 @@ func Inspect(c RPC, id, cwd string) M {
 	Require(Dir(cwd) && Real(t.S("cwd")) == Real(cwd), "桌面线程目录与收据不一致")
 	return t
 }
-func Listed(c RPC, id, pid string) bool {
+func Listed(c RPC, id, pid string) bool { return listedThread(c, id, pid) != nil }
+func listedThread(c RPC, id, pid string) M {
 	for _, x := range c.Call("thread/list", M{"includedThreadIds": []string{id}, "projectId": pid, "modelProviders": []string{}, "currentAccountOnly": true, "limit": 10}).All("data") {
 		if x.S("id") == id {
-			return true
+			return x
 		}
 	}
-	return false
+	return nil
 }
 func Verify(c RPC, id, cwd, pid string, expected []Item) M {
 	t := Inspect(c, id, cwd)

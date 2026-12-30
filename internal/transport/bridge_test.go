@@ -366,3 +366,40 @@ func TestSignatureShapeOnly(t *testing.T) {
 		t.Fatal("order")
 	}
 }
+
+func TestProjectPreviewAndLaunch(t *testing.T) {
+	e := setup(t)
+	row := source(e, "Codex")
+	v := run(t, e, M{"op": "preview", "row": row})
+	roots := v.Obj("destinationRoots")
+	if v.S("sourceIndex") != "" || roots.S("agy") != e.Root || roots.S("Codex") != e.Home+"/.codex/sessions" {
+		t.Fatal("unexpected preview locations")
+	}
+	r := run(t, e, create(t, e, row, "Claude"))
+	if filepath.Dir(r.S("path")) != roots.S("Claude") {
+		t.Fatal("Claude preview mismatch", r.S("path"), roots)
+	}
+	r = run(t, e, create(t, e, row, "agy"))
+	q := M{"op": "terminal", "key": r.S("key"), "preview": r.S("command"), "checkLaunch": true}
+	run(t, e, q, true)
+	Must(os.WriteFile(e.Bin+"/agy", []byte("#!/bin/sh\nexit 1\n"), 0700))
+	if !Regular(run(t, e, q).S("script")) {
+		t.Fatal("missing launch script")
+	}
+}
+
+func TestAbsentProjectStopsImport(t *testing.T) {
+	e := setup(t)
+	row := source(e, "Codex")
+	for _, cwd := range []string{"", "relative", e.Home + "/absent"} {
+		row["cwd"] = cwd
+		v := run(t, e, M{"op": "preview", "row": row})
+		if v.B("projectAvailable") || v.Obj("destinationRoots").S("Claude") != "" {
+			t.Fatal("invented project")
+		}
+		run(t, e, M{"op": "create", "row": row, "version": v["version"], "target": "Claude"}, true)
+	}
+	if Dir(e.Home + "/absent") {
+		t.Fatal("invented directory")
+	}
+}

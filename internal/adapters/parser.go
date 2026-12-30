@@ -19,10 +19,12 @@ type Adapter struct {
 var Registry = []Adapter{
 	{discoverCodex, "Codex", "Codex", "terminal.fill", "codex", "原生线程", "resume", codex},
 	{discoverClaude, "Claude", "Claude Code", "asterisk", "claude", "兼容会话", "--resume", claude},
-	{antigravity("AG App", "antigravity"), "AG App", "Antigravity App", "triangle.fill", "/Applications/Antigravity.app", "只读来源", "", ag},
-	{antigravity("agy", "antigravity-cli"), "agy", "Antigravity CLI", "chevron.left.forwardslash.chevron.right", "agy", "文本交接", "--conversation", ag},
+	{antigravity("AG App", "antigravity"), "AG App", "Antigravity App", "triangle.fill", "/Applications/Antigravity.app", "新会话转交", "", ag},
+	{antigravity("agy", "antigravity-cli"), "agy", "Antigravity CLI", "chevron.left.forwardslash.chevron.right", "agy", "新会话接续", "--conversation", ag},
 }
 
+// Preparing a desktop handoff does not imply a CLI resume command.
+func (a Adapter) CanReceive() bool { return a.ID == "AG App" || a.Resume != "" }
 func Lookup(id string) Adapter {
 	for _, a := range Registry {
 		if id == a.ID {
@@ -65,6 +67,8 @@ func scanLines(path string, fn func(int, []byte) bool) error {
 }
 
 type Parser struct {
+	pending         string
+	history, detail bool
 	Doc
 	line            int
 	stamp, parent   string
@@ -88,6 +92,7 @@ func Parse(row M) Doc {
 				keys[k] = true
 			}
 		}
+		p.observe(row, x)
 		a.Parse(&p, x)
 		return true
 	})
@@ -98,6 +103,22 @@ func Parse(row M) Doc {
 }
 func (p *Parser) Add(k, s string) { p.emit(k, s, "", "", false) }
 func (p *Parser) emit(k, s, ref, name string, failed bool) {
+	if p.history {
+		p.historyEvent(k, s, ref, name)
+		return
+	}
+	var local string
+	if Has(k, "call", "result", "observation") {
+		local = localBody(s)
+	} else {
+		local = Clean(s)
+	}
+	if Has(k, "skill", "attachment") && len(local) > 512 {
+		local = "[引用过长]"
+	}
+	if k == "observation" {
+		local = "[未关联观察已省略]"
+	}
 	metric := ""
 	switch k {
 	case "result":
@@ -106,7 +127,7 @@ func (p *Parser) emit(k, s, ref, name string, failed bool) {
 	case "observation":
 		s = "[省略]"
 	case "call":
-		s = Cut(First(s, "[无文字]"), 4096)
+		s = Cut(First(local, "[无文字]"), 4096)
 	}
 	if s == "" {
 		return
@@ -124,7 +145,7 @@ func (p *Parser) emit(k, s, ref, name string, failed bool) {
 	if key := map[string]string{"user": "request", "assistant": "reply", "summary": "checkpoint"}[k]; key != "" {
 		p.State[key] = len(p.Events)
 	}
-	p.Events = append(p.Events, Event{Kind: k, Text: text, Metric: metric, Failed: failed, Time: p.stamp, Parent: p.parent, Line: p.line, Ref: Cut(Clean(ref), 150), Name: Cut(Clean(name), 100)})
+	p.Events = append(p.Events, Event{Local: local, Kind: k, Text: text, Metric: metric, Failed: failed, Time: p.stamp, Parent: p.parent, Line: p.line, Ref: Cut(Clean(ref), 150), Name: Cut(Clean(name), 100)})
 }
 func value(x any) string {
 	if s, ok := x.(string); ok {

@@ -1,4 +1,47 @@
 import SwiftUI
+import AppKit
+
+// A native mixed checkbox. Selecting a partial range restores every message.
+struct MessageSelection:View {
+    let total:Int
+    @Binding var excluded:Set<Int>
+    static func state(total:Int,excluded:Set<Int>)->NSControl.StateValue{
+        if total==0 || excluded.count==total{return .off}
+        return excluded.isEmpty ? .on:.mixed
+    }
+    static func toggled(total:Int,excluded:Set<Int>)->Set<Int>{
+        state(total:total,excluded:excluded) == .on ? Set(0..<total):[]
+    }
+    var body:some View{
+        HStack(spacing:6){
+            Check(state:Self.state(total:total,excluded:excluded),enabled:total>0){
+                excluded=Self.toggled(total:total,excluded:excluded)
+            }.frame(width:18,height:18)
+            Text("保留 \(total-excluded.count) / \(total) 条消息").font(.headline).monospacedDigit()
+        }.help("全选或取消全选")
+    }
+    private struct Check:NSViewRepresentable{
+        let state:NSControl.StateValue
+        let enabled:Bool
+        let toggle:()->Void
+        final class Coordinator:NSObject {
+            var perform:()->Void
+            init(_ perform:@escaping()->Void){self.perform=perform}
+            @objc func clicked(){perform()}
+        }
+        func makeCoordinator()->Coordinator{Coordinator(toggle)}
+        func makeNSView(context:Context)->NSButton{
+            let b=NSButton(checkboxWithTitle:"",target:context.coordinator,action:#selector(Coordinator.clicked))
+            b.allowsMixedState=true
+            b.setAccessibilityLabel("全选消息")
+            return b
+        }
+        func updateNSView(_ b:NSButton,context:Context){
+            context.coordinator.perform=toggle;b.state=state;b.isEnabled=enabled
+        }
+    }
+}
+
 
 private struct Piece {
     var kind:String
@@ -48,8 +91,8 @@ struct Readable:View {
                 switch p.kind {
                 case "title":inline(p.text).font(.headline).padding(.top,3)
                 case "list":HStack(alignment:.firstTextBaseline){Text("•").foregroundStyle(accent);inline(p.text)}
-                case "quote":HStack{Rectangle().fill(accent).frame(width:3);inline(p.text).foregroundStyle(.secondary)}.fixedSize(horizontal:false,vertical:true)
-                case "code":ScrollView(.horizontal){Text(verbatim:p.text).font(.system(.callout,design:.monospaced)).fixedSize().padding(12)}.background(.quaternary,in:RoundedRectangle(cornerRadius:8))
+                case "quote":HStack{Rectangle().fill(accent).frame(width:3);inline(p.text).foregroundStyle(Stone.muted)}.fixedSize(horizontal:false,vertical:true)
+                case "code":ScrollView(.horizontal){Text(verbatim:p.text).font(.system(.callout,design:.monospaced)).fixedSize().padding(12)}.frost(8)
                 case "table":ScrollView(.horizontal){
                     Grid(alignment:.leading,horizontalSpacing:20,verticalSpacing:6){
                         ForEach(p.cells.indices,id:\.self){j in
@@ -57,7 +100,7 @@ struct Readable:View {
                             if j==0{Divider().gridCellUnsizedAxes(.horizontal)}
                         }
                     }.padding(10)
-                }.background(.quaternary,in:RoundedRectangle(cornerRadius:8))
+                }.frost(8)
                 default:if p.text.isEmpty{Color.clear.frame(height:3)}else{inline(p.text)}
                 }
             }
@@ -106,7 +149,7 @@ struct ReviewTimeline:View {
                         HStack {
                             Text("第 \(n+1) 轮").font(.headline)
                             Spacer()
-                            Text("\(count) / \(range.count)").foregroundStyle(.secondary)
+                            Text("\(count) / \(range.count)").foregroundStyle(Stone.muted)
                             Button(count>0 ? "排除此轮":"恢复此轮"){binding(range).wrappedValue=count==0}.buttonStyle(.borderless)
                         }
                         message(i)
@@ -116,9 +159,9 @@ struct ReviewTimeline:View {
                                     ForEach((i+1)..<range.upperBound,id:\.self){j in message(j)}
                                 }.padding(.top,8)
                             }label:{Label("助手与摘要   \(range.count-1) 条",systemImage:"text.bubble").font(.callout.weight(.medium))}
-                            .padding(12).background(.quaternary,in:RoundedRectangle(cornerRadius:10))
+                            .padding(12).frost(8)
                         }
-                    }.padding(16).background(Color(nsColor:.controlBackgroundColor),in:RoundedRectangle(cornerRadius:14)).id(n)
+                    }.padding(16).frost(14).id(n)
                 }
             }.padding(.trailing,6)
         }.task {
@@ -128,10 +171,10 @@ struct ReviewTimeline:View {
             if !Task.isCancelled{scroll.scrollTo(ranges.count-1,anchor:.bottom)}
         }
         HStack {
-            Button("首轮"){scroll.scrollTo(0,anchor:.top)}
-            Button("末轮"){scroll.scrollTo(ranges.count-1,anchor:.bottom)}
+            Button("最旧",systemImage:"arrow.up"){scroll.scrollTo(0,anchor:.top)}
+            Button("最新",systemImage:"arrow.down"){scroll.scrollTo(ranges.count-1,anchor:.bottom)}
             Spacer()
-            Text("共 \(ranges.count) 轮").font(.caption).foregroundStyle(.secondary)
+            Text("共 \(ranges.count) 轮").font(.caption).foregroundStyle(Stone.muted)
         }.controlSize(.small)
         }
         }

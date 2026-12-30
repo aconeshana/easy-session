@@ -193,24 +193,36 @@ func (e *Env) Check() {
 	}
 }
 
+type Boundary struct {
+	Line           int
+	State, Summary string
+}
 type Event struct {
+	Local                                       string `json:"-"`
 	Kind, Text, Time, Ref, Name, Parent, Metric string
 	Line                                        int
 	Failed                                      bool
 }
 type Doc struct {
-	Events   []Event
-	Warnings M
-	State    M
+	Lines      int
+	Boundaries []Boundary
+	Branch     bool
+	Gaps       []int
+	Events     []Event
+	Warnings   M
+	State      M
 }
 type Item [2]string
 type Plan struct {
-	Items    []Item
-	Indices  map[int]int
-	Counts   M
-	Packet   M
-	Special  map[int][]M
-	Selected []M
+	ActiveLines []int
+	Source      Doc
+	SourceHash  string
+	Items       []Item
+	Indices     map[int]int
+	Counts      M
+	Packet      M
+	Special     map[int][]M
+	Selected    []M
 }
 
 var key = regexp.MustCompile(`(?is)-----BEGIN [^-]*PRIVATE KEY-----.*?(?:-----END [^-]*PRIVATE KEY-----|\z)`)

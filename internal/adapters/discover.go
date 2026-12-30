@@ -42,6 +42,22 @@ var suffix = regexp.MustCompile(`([a-f0-9-]{36})\.jsonl(?:\.zst)?$`)
 func discoverCodex(env *Env, add Emit) {
 	root := env.Home + "/.codex"
 	data := meta(root+"/state_5.sqlite", "select id,cwd,title from threads")
+	// Paginated threads can keep the first user message in SQLite even after
+	// thread/name/set. Codex stores explicit names in an append-only index.
+	// Prefer the latest entry, including a cleared name, over stale entries.
+	names := map[string]string{}
+	if path := root + "/session_index.jsonl"; Regular(path) {
+		_ = Lines(path, func(_ int, entry M) bool {
+			if id := entry.S("id"); Valid(id) {
+				if value, exists := entry["thread_name"]; exists {
+					if name, ok := value.(string); ok || value == nil {
+						names[id] = strings.TrimSpace(name)
+					}
+				}
+			}
+			return true
+		})
+	}
 	for _, dir := range []string{"sessions", "archived_sessions"} {
 		_ = filepath.WalkDir(root+"/"+dir, func(p string, d fs.DirEntry, err error) error {
 			if err != nil || !d.Type().IsRegular() {
@@ -56,7 +72,7 @@ func discoverCodex(env *Env, add Emit) {
 			if v[0] == "" {
 				_ = Lines(p, func(_ int, r M) bool { v[0] = r.Obj("payload").S("cwd"); return false })
 			}
-			add("Codex", p, id, v[0], v[1])
+			add("Codex", p, id, v[0], First(names[id], v[1]))
 			return nil
 		})
 	}
@@ -97,14 +113,28 @@ func antigravity(src, dir string) Discover {
 			}
 			id := filepath.Base(filepath.Dir(filepath.Dir(d)))
 			v := data[id]
-			var paths []string
-			cwd := ""
-			if json.Unmarshal([]byte(v[0]), &paths) == nil && len(paths) > 0 {
-				if u, e := url.Parse(paths[0]); e == nil {
-					cwd = u.Path
-				}
-			}
+			cwd := singleWorkspace(v[0])
 			add(src, p, id, cwd, v[1])
 		}
 	}
+}
+
+// Only a unique local workspace can become a read-only migration destination.
+func singleWorkspace(raw string) string {
+	var paths []string
+	if json.Unmarshal([]byte(raw), &paths) != nil {
+		return ""
+	}
+	dir := ""
+	for _, s := range paths {
+		u, err := url.Parse(s)
+		if err != nil || (u.Scheme != "" && u.Scheme != "file") || (u.Host != "" && !strings.EqualFold(u.Host, "localhost")) || u.User != nil || u.RawQuery != "" || u.Fragment != "" || !filepath.IsAbs(u.Path) {
+			return ""
+		}
+		if dir != "" && dir != u.Path {
+			return ""
+		}
+		dir = u.Path
+	}
+	return dir
 }
