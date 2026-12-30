@@ -19,4 +19,6 @@
 
 参照 [构建说明](README.md) 运行测试、静态检查、竞态检测和打包。更改消息边界时同步 [协议](docs/contract.md)。可用 `go test ./internal/transport -run TestDirections -v` 单独验证多方向写入。测试中的 Codex 子进程只模拟本机协议。
 
+运行 `go test ./internal/transport -run "TestMigrationGuards|TestLongHandoffExchanges" -v` 可离线检查四种来源适配器到五个目标入口的同源限制和源哈希校验。Codex 桌面端与 CLI 共用来源适配器。长会话用例从 agy 向 Antigravity App 转交 145 轮合成记录，检查 435 次调用在跨轮复用 ID、结果乱序时的归档关联。测试不启动原生应用，也不验证模型续聊。
+
 提交前检查 `git diff --cached --check` 和 `git diff --cached --stat`。仅逐项添加已审核文件。新文件受白名单约束。不要上传真实转录、收据、截图、日志、令牌或个人路径。需要真实客户端时先取得授权，仅在独立合成目录中操作，分别记录项目树、目标 ID、源哈希和文件变化。不要擅自调用模型或变更账户配置。
