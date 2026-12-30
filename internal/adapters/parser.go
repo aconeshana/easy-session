@@ -32,6 +32,12 @@ func Lookup(id string) Adapter {
 	panic(Fault("未知工具"))
 }
 func Lines(path string, fn func(int, M) bool) error {
+	return scanLines(path, func(n int, line []byte) bool {
+		return fn(n, Decode(string(line)))
+	})
+}
+
+func scanLines(path string, fn func(int, []byte) bool) error {
 	f, err := os.Open(path)
 	if err != nil {
 		return err
@@ -51,7 +57,7 @@ func Lines(path string, fn func(int, M) bool) error {
 	n := 0
 	for s.Scan() {
 		n++
-		if !fn(n, Decode(s.Text())) {
+		if !fn(n, s.Bytes()) {
 			break
 		}
 	}

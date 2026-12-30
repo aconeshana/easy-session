@@ -7,6 +7,7 @@ SwiftUI → cmd/easysession → transport → migration → adapters、desktop�
 |op|输入|最终值|
 |---|---|---|
 |library / list / logs|无|工作台对象 / 会话数组 / 收据数组|
+|listPreview|row 含 src、path、previewVersion|turns、lastInput，无法确认时返回空对象|
 |preview|row 含 src、path、cwd、id|items、timeline、packet、state、counts、warnings、version、cache、local、payload|
 |create|row、version、target、exclude、events、desktopImport|按操作指纹去重的收据|
 |organize|row、action、confirm|更新行或 ok|
@@ -17,3 +18,5 @@ SwiftUI → cmd/easysession → transport → migration → adapters、desktop�
 |sample|无|合成行|
 
 事件沿用 sessionrelay.events/2。items 为 [角色,文本] 对的数组，exclude 引用投影下标，events 引用源事件序号。version 是十进制纳秒时间字符串。收据字段可增加，读取旧对象后原样保留未知字段。Swift 保留自动打开深链与用户确认，后端只验证原生服务端成员关系。
+
+列表按可见行读取。library 的 previewVersion 由修改时间（纳秒）和文件大小组成，读取前后均须匹配。刷新时版本变化会使内存缓存失效。预览只统计本地转录可辨认的用户输入，同一消息的多个文本块合为一轮。Codex 优先使用 user_message 事件，缺失时读取非 retained 的用户消息。Claude 忽略工具结果、旁支和压缩摘要。Antigravity 提取 USER_INPUT 中的请求。仅有附件时 lastInput 可为空。列表和完整输入弹窗均沿用本地脱敏，预览内容不写入收据或磁盘缓存。

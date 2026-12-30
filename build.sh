@@ -44,6 +44,6 @@ cat "$go_license" >> "$notices"
 mkdir -p lab/AppIcon.iconset
 swift macos/Icon.swift
 iconutil -c icns lab/AppIcon.iconset -o "$app/Contents/Resources/AppIcon.icns"
-swiftc -target arm64-apple-macosx14.0 -parse-as-library macos/Relay.swift macos/Studio.swift macos/Journey.swift macos/History.swift macos/EventPanel.swift -o "$app/Contents/MacOS/EasySession"
+swiftc -target arm64-apple-macosx14.0 -parse-as-library macos/Relay.swift macos/Studio.swift macos/ListPreview.swift macos/Journey.swift macos/History.swift macos/EventPanel.swift -o "$app/Contents/MacOS/EasySession"
 codesign --force --sign - "$app"
 codesign --verify --deep --strict "$app"
