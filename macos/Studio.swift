@@ -78,6 +78,10 @@ struct Entry:View {
     @ObservedObject var data:Store
     let r:Object
     @State private var hover=false
+    @State private var loaded: ListPreview?
+    @State private var showingInput = false
+    private var source: PreviewSource { PreviewSource(r) }
+    private var preview: ListPreview? { loaded?.source == source ? loaded : nil }
     var src:String {r.s("src")}
     var body:some View {
         HStack(spacing:12){
@@ -86,7 +90,17 @@ struct Entry:View {
                     Badge(src:src)
                     VStack(alignment:.leading,spacing:5){
                         Text(r.displayTitle).lineLimit(1).font(.system(size:14,weight:.medium))
+                        if let preview, !preview.subtitle.isEmpty {
+                            Text(verbatim: preview.subtitle)
+                                .font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                                .help(String(preview.full.prefix(1000)))
+                        }
                         HStack(spacing:6){
+                            if let preview {
+                                Text("\(preview.turns) 轮").monospacedDigit().fixedSize()
+                                    .padding(.horizontal, 6).padding(.vertical, 1)
+                                    .background(.quaternary, in: Capsule())
+                            }
                             if r.yes("stale"){Text("摘要已过期").foregroundStyle(.orange)};Text(src).fontWeight(.medium).foregroundStyle(tone(src))
                             Image(systemName:"folder")
                             Text(r.folder).lineLimit(1).truncationMode(.middle).help(r.s("cwd"))
@@ -100,7 +114,19 @@ struct Entry:View {
             Button{data.organize(r,"star")}label:{Image(systemName:r.number("star")==1 ? "star.fill":"star").foregroundStyle(r.number("star")==1 ? Color.orange:Color.secondary)}.buttonStyle(.plain).help("切换收藏")
             Menu {destinations} label:{Label("迁移",systemImage:"arrow.triangle.swap")}.fixedSize().help("选择目标工具")
             Menu {actions}label:{Image(systemName:"ellipsis.circle")}.menuIndicator(.hidden).menuStyle(.borderlessButton).fixedSize().help("管理会话")
-        }.padding(.horizontal,12).frame(height:66).background(hover ? accent.opacity(0.07):Color.clear,in:RoundedRectangle(cornerRadius:10)).contentShape(Rectangle()).onHover{hover=$0}.contextMenu{actions}
+        }.padding(.horizontal,12).frame(height:80).background(hover ? accent.opacity(0.07):Color.clear,in:RoundedRectangle(cornerRadius:10)).contentShape(Rectangle()).onHover{hover=$0}.contextMenu{actions}
+        .task(id: source, priority: .utility) {
+            let current = source
+            showingInput = false
+            let value = await ListPreviewCache.shared.read(current)
+            if !Task.isCancelled { loaded = value }
+        }
+        .popover(isPresented: $showingInput) {
+            ScrollView {
+                Text(verbatim: preview?.full ?? "").textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding()
+            }.frame(width: 460, height: 260)
+        }
     }
     @ViewBuilder var destinations:some View {
         ForEach(data.destinations.filter{$0 != src},id:\.self){dest in
@@ -108,6 +134,9 @@ struct Entry:View {
         }
     }
     @ViewBuilder var actions:some View {
+        if let preview, !preview.full.isEmpty {
+            Button("查看最后一次输入") { showingInput = true }
+        }
         Button("查看对话与 Recap"){data.select(r)}
         Menu("迁移到"){destinations}
         if !r.yes("native"){

@@ -26,6 +26,16 @@ func Handle(e *Env, q M) (result any) {
 	e.Check()
 	row := q.Obj("row")
 	switch q.S("op") {
+	case "listPreview":
+		version := row.S("previewVersion")
+		if version == "" || version != recap.Version(row) {
+			return M{}
+		}
+		preview := adapters.ListPreview(row)
+		if preview == nil || version != recap.Version(row) {
+			return M{}
+		}
+		return preview
 	case "library":
 		return catalog.Library(e)
 	case "logs":

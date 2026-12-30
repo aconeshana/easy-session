@@ -64,6 +64,7 @@ func Library(env *Env) M {
 			}
 			r.Merge(M{"recap": strings.Join(text, " "), "shortTitle": f.S("标题"), "stale": c.B("stale")})
 		}
+		r["previewVersion"] = recap.Version(r)
 		rows = append(rows, r)
 	}
 	return M{"rows": rows, "receipts": logs, "adapters": tools}
