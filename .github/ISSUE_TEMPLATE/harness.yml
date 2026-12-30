@@ -1,0 +1,33 @@
+name: 新增 Harness 或改进兼容性
+description: 说明希望从哪个入口迁到哪里，以及迁移后要继续的工作。
+body:
+  - type: markdown
+    attributes:
+      value: 请只用虚构数据。不要粘贴真实对话、收据、日志或凭据。
+  - type: input
+    id: source
+    attributes:
+      label: 来源工具、版本与入口（Desktop 或 CLI）
+      placeholder: Codex Desktop
+    validations:
+      required: true
+  - type: input
+    id: target
+    attributes:
+      label: 目标工具、版本与入口（Desktop 或 CLI）
+      placeholder: Claude Code CLI
+    validations:
+      required: true
+  - type: textarea
+    id: task
+    attributes:
+      label: 迁移后需要继续什么工作？怎样算成功？
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: 用虚构数据描述复现步骤、实际结果和预期结果
+      placeholder: 在空项目中约定一个示例值，迁移后要求目标工具把该值写入测试文件。
+    validations:
+      required: true

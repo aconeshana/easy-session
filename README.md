@@ -1,3 +1,7 @@
+![基纽队长在 Codex、Claude Code 和 Antigravity 之间交换编程会话上下文](docs/assets/ginyu-hero.png)
+
+<sub>原创同人致敬插画。本项目与《龙珠》及其权利方无关联，亦未获其背书。</sub>
+
 # Ginyu（基纽）
 
 在 Mac 上按工具和项目查找本地编程会话，核对历史，再把选中的内容交给另一个工具继续。当前代码基于 3.3.1，使用 SwiftUI、AppKit 和 Python 标准库。

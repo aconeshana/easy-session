@@ -43,3 +43,15 @@ __pycache__/
 *.key
 .env*
 .DS_Store
+
+# Only the reviewed README artwork and issue form
+!/docs/
+/docs/*
+!/docs/assets/
+/docs/assets/*
+!/docs/assets/ginyu-hero.png
+!/.github/
+/.github/*
+!/.github/ISSUE_TEMPLATE/
+/.github/ISSUE_TEMPLATE/*
+!/.github/ISSUE_TEMPLATE/harness.yml
