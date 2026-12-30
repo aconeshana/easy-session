@@ -189,7 +189,7 @@ struct Studio:View {
         VStack(alignment:.leading,spacing:4){
             HStack(spacing:9){
                 Image(systemName:"arrow.left.arrow.right").font(.headline.bold()).foregroundStyle(.white).frame(width:30,height:30).background(Color(red:0.06,green:0.4,blue:0.44),in:RoundedRectangle(cornerRadius:9))
-                Text("Ginyu").font(.system(size:17,weight:.bold,design:.rounded))
+                Text("EasySession").font(.system(size:17,weight:.bold,design:.rounded))
             }.padding(.leading,7).padding(.bottom,21)
             nav("工作台","square.grid.2x2")
             nav("收藏","star")
@@ -205,7 +205,7 @@ struct Studio:View {
             Spacer()
             Divider()
             Button{data.settings=true}label:{Label("Recap 设置",systemImage:"gearshape")}.buttonStyle(.plain).padding(8)
-            HStack{Label("仅本机索引",systemImage:"lock");Spacer();Text("3.3.1")}.font(.caption).foregroundStyle(.secondary).padding(8)
+            HStack{Label("仅本机索引",systemImage:"lock");Spacer();Text("3.3.2")}.font(.caption).foregroundStyle(.secondary).padding(8)
         }.padding(.horizontal,14).padding(.vertical,22).frame(width:248).background(.regularMaterial)
     }
     var layout:some View {
@@ -239,7 +239,7 @@ struct Studio:View {
     var body:some View {
         let act=data.pending
         let caption:String=["trash":"移入本地废纸篓？","nativeRestore":"在 Codex 恢复副本？"][""+act] ?? "在 Codex 归档副本？"
-        let info=act=="trash" ? "只在 Ginyu 隐藏，可从废纸篓恢复。":"仅操作导入的副本。请先关闭该会话。此操作会改变 Codex 中的状态。"
+        let info=act=="trash" ? "只在 EasySession 隐藏，可从废纸篓恢复。":"仅操作导入的副本。请先关闭该会话。此操作会改变 Codex 中的状态。"
         let lines=["title","cwd","id"].map{data.candidate.s($0)}+[info]
         let shown=Binding<Bool>(get:{!data.pending.isEmpty},set:{if !$0 {data.pending=""}})
         return layout.alert(caption,isPresented:shown){
@@ -273,7 +273,7 @@ struct Studio:View {
             } else if let t=data.tools.first(where:{$0.s("src")==data.section}){
                 HStack(spacing:12){Badge(src:data.section);Text(t.yes("available") ? "已检测到本机入口":"未检测到入口，仍可读取已有转录");Divider().frame(height:16);Text(t.s("cap"));Spacer();Text("\(projects.count) 个项目")}.foregroundStyle(.secondary).padding(.bottom,4)
             } else if ["本地归档","废纸篓","Codex 归档"].contains(data.section){
-                Label(data.section=="Codex 归档" ? "读取 Codex 归档目录。仅本应用导入的副本可在此恢复。":"只改变 Ginyu 中的显示状态。原工具的文件和历史保持不变。",systemImage:"info.circle").foregroundStyle(.secondary)
+                Label(data.section=="Codex 归档" ? "读取 Codex 归档目录。仅本应用导入的副本可在此恢复。":"只改变 EasySession 中的显示状态。原工具的文件和历史保持不变。",systemImage:"info.circle").foregroundStyle(.secondary)
             }
             HStack{
                 Text("会话").font(.headline)
@@ -329,7 +329,7 @@ struct Quick:View {
         let rows=data.quick(query,src)
         return VStack(alignment:.leading,spacing:13){
             HStack{
-                Label("Ginyu",systemImage:"arrow.left.arrow.right").font(.headline)
+                Label("EasySession",systemImage:"arrow.left.arrow.right").font(.headline)
                 Spacer()
                 Button{data.load()}label:{Image(systemName:"arrow.clockwise")}.buttonStyle(.plain).help("刷新")
                 Button("打开工作台"){open();data.go("工作台")}.controlSize(.small)
@@ -392,10 +392,10 @@ struct Quick:View {
             let item=NSMenuItem();menu.addItem(item)
             let m=NSMenu(title:title);item.submenu=m;return m
         }
-        let app=group("Ginyu")
+        let app=group("EasySession")
         app.addItem(withTitle:"显示主窗口",action:#selector(show),keyEquivalent:"1").target=self
         app.addItem(withTitle:"关闭窗口",action:#selector(NSWindow.performClose(_:)),keyEquivalent:"w")
-        app.addItem(withTitle:"退出 Ginyu",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
+        app.addItem(withTitle:"退出 EasySession",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
         let edit=group("编辑")
         for (title,key,action) in [("撤销","z","undo:"),("剪切","x","cut:"),("复制","c","copy:"),("粘贴","v","paste:"),("全选","a","selectAll:")] {
             edit.addItem(withTitle:title,action:NSSelectorFromString(action),keyEquivalent:key)
@@ -408,13 +408,13 @@ struct Quick:View {
         for key in ["recapProvider","recapProfile","recapModel"] {UserDefaults.standard.removeObject(forKey:key)}
         setupMenu()
         status=NSStatusBar.system.statusItem(withLength:NSStatusItem.squareLength)
-        status.button?.image=NSImage(systemSymbolName:"arrow.left.arrow.right.square",accessibilityDescription:"Ginyu")
+        status.button?.image=NSImage(systemSymbolName:"arrow.left.arrow.right.square",accessibilityDescription:"EasySession")
         status.button?.target=self;status.button?.action=#selector(toggle)
-        status.button?.toolTip="Ginyu · 快捷搜索"
+        status.button?.toolTip="EasySession · 快捷搜索"
         popup.behavior = .transient
         popup.contentViewController=NSHostingController(rootView:Quick(data:data,open:{[weak self] in self?.show()}).tint(accent))
         window=NSWindow(contentRect:NSRect(x:0,y:0,width:1190,height:780),styleMask:[.titled,.closable,.miniaturizable,.resizable],backing:.buffered,defer:false)
-        window.title="Ginyu"
+        window.title="EasySession"
         window.isReleasedWhenClosed=false
         window.contentView=NSHostingView(rootView:Studio(data:data).tint(accent))
         window.center()
@@ -444,7 +444,7 @@ struct Quick:View {
         for i in 0..<68 {
             let src=names[(i+i/7)%4]
             let when=Int(Date().timeIntervalSince1970)-i*i*134
-            data.rows.append(["src":src,"uid":String(i),"id":UUID().uuidString,"title":titles[i%8],"bucket":"active","mtime":when,"cwd":"/Demo/"+["Atlas","Orbit","Ginyu","Workbench","Northwind"][i%5],"star":i%5==1 ? 1:0])
+            data.rows.append(["src":src,"uid":String(i),"id":UUID().uuidString,"title":titles[i%8],"bucket":"active","mtime":when,"cwd":"/Demo/"+["Atlas","Orbit","EasySession","Workbench","Northwind"][i%5],"star":i%5==1 ? 1:0])
         }
         data.rows[4]["cwd"]="/Archive/Atlas"
         data.rows[7]["cwd"]=""

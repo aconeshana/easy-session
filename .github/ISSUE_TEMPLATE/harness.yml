@@ -1,4 +1,4 @@
-name: 新增 Harness 或改进兼容性
+name: EasySession 新增 Harness 或改进兼容性
 description: 说明希望从哪个入口迁到哪里，以及迁移后要继续的工作。
 body:
   - type: markdown

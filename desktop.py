@@ -111,7 +111,7 @@ def verify(rpc,sid,cwd,pid,expected=None):
     return dict(projectID=pid,listed=membership,visibleTurns=len(turns),path=t['path'])
 def adopt(cwd,items,title,update,progress,remember=None,check=lambda:None):
     cwd=Path(cwd).resolve()
-    with tempfile.TemporaryDirectory(prefix='Ginyu-') as d:
+    with tempfile.TemporaryDirectory(prefix='EasySession-') as d:
         stage=Path(d).resolve()/'.claude'
         env=dict(os.environ,HOME=str(stage.parent),CODEX_HOME=str(HOME/'.codex'),CLAUDE_CONFIG_DIR=str(stage))
         proj=register(cwd,progress,remember,check)
@@ -123,7 +123,7 @@ def adopt(cwd,items,title,update,progress,remember=None,check=lambda:None):
             detail=dict(sessions=[dict(path=str(p),cwd=str(cwd),title=title)],plugins=[],skills=[],mcpServers=[],hooks=[],subagents=[],commands=[],memory=[])
             progress('导入 Codex 历史')
             update(submitted=True)
-            imp=rpc('externalAgentConfig/import',migrationItems=[dict(itemType='SESSIONS',description='Ginyu',cwd=None,details=detail)],source='sessionrelay')
+            imp=rpc('externalAgentConfig/import',migrationItems=[dict(itemType='SESSIONS',description='EasySession',cwd=None,details=detail)],source='sessionrelay')
             update(importID=imp['importId'])
             end=time.monotonic()+45
             sid=None

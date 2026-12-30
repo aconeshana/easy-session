@@ -1,7 +1,7 @@
 #!/bin/bash
 set -eu
 cd "$(dirname "$0")"
-app=dist/Ginyu.app
+app=dist/EasySession.app
 mkdir -p dist
 if [[ -e "$app" ]]; then
     previous=$(mktemp -d dist/previous.XXXXXXXX)
@@ -14,12 +14,12 @@ cat > "$app/Contents/Info.plist" <<'EOF'
 <plist version="1.0"><dict>
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundleIdentifier</key><string>local.sessionrelay.mac</string>
-<key>CFBundleDisplayName</key><string>Ginyu</string>
-<key>CFBundleName</key><string>Ginyu</string>
-<key>CFBundleExecutable</key><string>Ginyu</string>
+<key>CFBundleDisplayName</key><string>EasySession</string>
+<key>CFBundleName</key><string>EasySession</string>
+<key>CFBundleExecutable</key><string>EasySession</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>3.3.1</string>
-<key>CFBundleVersion</key><string>10</string>
+<key>CFBundleShortVersionString</key><string>3.3.2</string>
+<key>CFBundleVersion</key><string>11</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
@@ -28,6 +28,6 @@ cp events33.py bridge.py sessions.py native.py library_ops.py recap.py desktop.p
 mkdir -p lab/AppIcon.iconset
 swift Icon.swift
 iconutil -c icns lab/AppIcon.iconset -o "$app/Contents/Resources/AppIcon.icns"
-swiftc -target arm64-apple-macosx14.0 -parse-as-library Relay.swift Studio.swift Journey.swift History.swift EventPanel.swift -o "$app/Contents/MacOS/Ginyu"
+swiftc -target arm64-apple-macosx14.0 -parse-as-library Relay.swift Studio.swift Journey.swift History.swift EventPanel.swift -o "$app/Contents/MacOS/EasySession"
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"

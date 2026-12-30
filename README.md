@@ -2,9 +2,9 @@
 
 <sub>原创同人致敬插画。本项目与《龙珠》及其权利方无关联，亦未获其背书。</sub>
 
-# Ginyu（基纽）
+# EasySession
 
-在 Mac 上按工具和项目查找本地编程会话，核对历史，再把选中的内容交给另一个工具继续。当前代码基于 3.3.1，使用 SwiftUI、AppKit 和 Python 标准库。
+在 Mac 上按工具和项目查找本地编程会话，核对历史，再把选中的内容交给另一个工具继续。当前代码基于 3.3.2，使用 SwiftUI、AppKit 和 Python 标准库。
 
 为兼容旧版，保留原有 bundle ID、SessionRelay 数据目录和版本化协议标识。请勿同时运行两个版本。
 
@@ -15,8 +15,8 @@
 ```sh
 /opt/homebrew/bin/python3 -B -m unittest discover -v
 bash build.sh
-codesign --verify --strict dist/Ginyu.app
-open dist/Ginyu.app
+codesign --verify --strict dist/EasySession.app
+open dist/EasySession.app
 ```
 
 构建使用本机临时签名，没有公证。已有构建移入 dist 下的 previous 目录，不改动已安装的应用。工具图标在运行时取自本机应用，缺失时使用系统占位图。仓库不分发厂商图片。
@@ -34,4 +34,6 @@ open dist/Ginyu.app
 
 ## 来源与许可
 
-跨工具只读检索的思路参考 [Wake](https://github.com/iAmCorey/Wake)。本项目为独立实现，没有引入 Wake 源码或依赖。项目许可待团队决定，当前未授予公开分发许可。第三方产品名称和商标归各自权利人所有。
+跨工具只读检索的思路参考 [Wake](https://github.com/iAmCorey/Wake)。本项目为独立实现，没有引入 Wake 源码或依赖。
+
+代码和配套文档采用 [MIT 许可](LICENSE)。README 同人封面不在此许可范围内。角色、商标及其他第三方权益归各自权利人所有，本项目不主张或授予这些权益。

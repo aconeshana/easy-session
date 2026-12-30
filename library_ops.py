@@ -1,4 +1,4 @@
-"""Ginyu-local organization, plus opt-in archive for our own Codex imports."""
+"""EasySession-local organization, plus opt-in archive for our own Codex imports."""
 from pathlib import Path
 import os,json,uuid,sqlite3,contextlib,shlex
 from native import HOME,BIN,codex

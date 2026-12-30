@@ -1,4 +1,4 @@
-"""Ginyu events/2. Allow-listed data projection, no action replay."""
+"""EasySession events/2. Allow-listed data projection, no action replay."""
 import json,re,os,uuid,datetime
 from pathlib import Path
 from typing import TypedDict
