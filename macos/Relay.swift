@@ -8,14 +8,15 @@ extension Dictionary where Key == String, Value == Any {
 }
 func run(_ input:Object,report:@escaping(String)->Void) throws -> Any {
     let p=Process(), stdin=Pipe(), stdout=Pipe()
-    p.executableURL=URL(fileURLWithPath:"/opt/homebrew/bin/python3")
-    p.arguments=["-B",Bundle.main.url(forResource:"bridge",withExtension:"py")!.path]
+    p.executableURL=Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/easysession")
     p.standardInput=stdin
     p.standardOutput=stdout
     p.standardError=FileHandle.nullDevice
     var env=ProcessInfo.processInfo.environment
     env["PATH"]=NSHomeDirectory()+"/.local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-    env.removeValue(forKey:"PYTHONPATH")
+    if CommandLine.arguments.contains("--smoke"), let home=env["EASYSESSION_TEST_HOME"] {
+        env["HOME"]=home
+    }
     p.environment=env
     try p.run()
     try stdin.fileHandleForWriting.write(contentsOf:JSONSerialization.data(withJSONObject:input))
@@ -35,7 +36,7 @@ func run(_ input:Object,report:@escaping(String)->Void) throws -> Any {
         }
     }
     p.waitUntilExit()
-    if p.terminationStatus != 0 {return ["error":"适配器启动失败，请检查 Homebrew Python 3.14+ 与安装目录。"]}
+    if p.terminationStatus != 0 {return ["error":"适配器启动失败，请检查 应用签名与安装目录。"]}
     return try JSONSerialization.jsonObject(with:data)
 }
 @MainActor final class Store: ObservableObject {
@@ -87,7 +88,9 @@ func run(_ input:Object,report:@escaping(String)->Void) throws -> Any {
         }
     }
     func smoke() {
-        let file=FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/SessionRelay/smoke.txt")
+        guard let path=ProcessInfo.processInfo.environment["EASYSESSION_TEST_HOME"],
+              path.hasPrefix("/"),!FileManager.default.fileExists(atPath:path+"/Library") else {NSApp.terminate(nil);return}
+        let file=URL(fileURLWithPath:path).appendingPathComponent("Library/Application Support/SessionRelay/smoke.txt")
         func finish(_ note:String) {
             try? note.write(to:file,atomically:true,encoding:.utf8)
             NSApp.terminate(nil)
@@ -330,7 +333,7 @@ struct Inspector:View {
                     if r.s("state")=="已回读" {
                         let folder=(r.s("cwd") as NSString).lastPathComponent
                         VStack(alignment:.leading,spacing:10) {
-                            Text(["项目",folder,r.s("src")+" → Codex",r.s("date")].joined(separator:"   ›   ")).font(.headline).textSelection(.enabled)
+                            Text(["项目",folder,r.s("suggestedTitle").isEmpty ? r.s("id"):r.s("suggestedTitle")].joined(separator:"   ›   ")).font(.headline).textSelection(.enabled)
                             Text("在 Codex 展开项目，核对缩进的会话。若仍显示「暂无聊天」，稍候重新打开原会话；若目录缺失，请核验并恢复关联。").foregroundStyle(.secondary)
                             if data.confirmedThread != r.s("id") {
                                 Button("我已在项目下看到这条会话"){data.confirmedThread=r.s("id")}
@@ -352,6 +355,10 @@ struct Inspector:View {
                     Label(verified ? "你已确认项目下的会话":"桌面项目树待确认",systemImage:verified ? "checkmark.circle.fill":"sidebar.left")
                         .font(.title3.bold()).foregroundStyle(verified ? Color.teal:Color.orange)
                 } else {Text(r.s("state")).foregroundStyle(r.s("state").contains("未") ? Color.orange:Color.teal).font(.title3.bold())}
+                if !r.s("suggestedTitle").isEmpty && !r.yes("desktop") {
+                    Text(r.yes("nativeTitle") ? "会话标题" : "建议标题 · 仅储存在本地收据").font(.caption).foregroundStyle(.secondary)
+                    Text(r.s("suggestedTitle")).textSelection(.enabled)
+                }
                 if r.number("eventCount")>0 {
                     Label("历史事件 \(r.number("eventCount")) 项   ·   结构化读取 \(r.number("nativePairs")) 组   ·   其余为文字引用",systemImage:"list.bullet.rectangle")
                     Button("查看本地事件记录"){

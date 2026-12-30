@@ -224,13 +224,18 @@ struct Journey:View {
             Divider()
             Text("目标入口").font(.headline)
             LazyVGrid(columns:[GridItem(.flexible()),GridItem(.flexible())],spacing:10){
-                if r.s("src") != "Codex" {
-                    tile("Codex","Codex Desktop","登记项目并导入历史",true,!p.yes("desktop"))
-                    tile("Codex","Codex CLI","仅模型上下文",false,false)
+                ForEach(data.tools.indices,id:\.self){ index in
+                    let tool=data.tools[index]
+                    let id=tool.s("src")
+                    if id != r.s("src") {
+                        if id == "Codex" {
+                            tile(id,"Codex Desktop","登记项目并导入历史",true,!p.yes("desktop"))
+                            tile(id,"Codex CLI","仅模型上下文",false,false)
+                        } else {
+                            tile(id,tool.s("name"),tool.s("cap"),false,!tool.yes("target"))
+                        }
+                    }
                 }
-                if r.s("src") != "Claude"{tile("Claude","Claude Code","兼容 JSONL",false,false)}
-                if r.s("src") != "agy"{tile("agy","Antigravity CLI","文本交接",false,false)}
-                tile("AG App","Antigravity App","只读，未提供历史导入",false,true)
             }
             Text("工作目录").font(.headline)
             HStack{

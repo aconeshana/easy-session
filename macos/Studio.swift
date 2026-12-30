@@ -205,7 +205,7 @@ struct Studio:View {
             Spacer()
             Divider()
             Button{data.settings=true}label:{Label("Recap 设置",systemImage:"gearshape")}.buttonStyle(.plain).padding(8)
-            HStack{Label("仅本机索引",systemImage:"lock");Spacer();Text("3.3.2")}.font(.caption).foregroundStyle(.secondary).padding(8)
+            HStack{Label("仅本机索引",systemImage:"lock");Spacer();Text("4.0.0")}.font(.caption).foregroundStyle(.secondary).padding(8)
         }.padding(.horizontal,14).padding(.vertical,22).frame(width:248).background(.regularMaterial)
     }
     var layout:some View {
@@ -405,7 +405,6 @@ struct Quick:View {
         NSApp.mainMenu=menu
     }
     func applicationDidFinishLaunching(_ notification:Notification){
-        for key in ["recapProvider","recapProfile","recapModel"] {UserDefaults.standard.removeObject(forKey:key)}
         setupMenu()
         status=NSStatusBar.system.statusItem(withLength:NSStatusItem.squareLength)
         status.button?.image=NSImage(systemSymbolName:"arrow.left.arrow.right.square",accessibilityDescription:"EasySession")

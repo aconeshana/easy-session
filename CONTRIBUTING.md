@@ -1,16 +1,16 @@
-# 参与 EasySession 协作
+# 参与 EasySession
 
-先约定需要支持的来源、目标入口和具体任务。请用小分支和独立 PR，说明对已有用户的影响、降级方式、验证范围和回滚条件。代码贡献适用 [MIT 许可](LICENSE)。请勿提交无权授权的素材。
+先写出来源、目标入口和需要继续的任务。用小分支提交独立 PR，说明兼容边界、验证步骤和可逆方案。代码贡献遵循 [MIT](LICENSE)。
 
-## 添加 Harness
+## 添加一个只读来源
 
-1. 在 sessions.py 添加只读目录发现和解析逻辑。保留来源 ID、可核实目录、顺序与缺失字段。给未知事件留出可诊断的类型信息。
-2. 在 events33.py 声明能力、配对和投影规则。更改 IR 时记录版本兼容性。默认不执行历史动作，不转移权限。
-3. 在 library_ops.py 和界面登记安装检测与能力。目标写入经 bridge.py 创建独立收据，校验恢复和重复请求。没有可靠导入能力时标明文本交接或只读。
-4. 用临时目录和虚构数据覆盖空输入、敏感过滤、错位工具结果、源不变、取消和重试。遵循 README 的离线测试及构建命令。
+1. 在 internal/adapters 新增文件。Discover 接收环境和 Emit，只读枚举稳定 ID、转录路径、已核实工作目录和标题。未知目录留空。Parse 接收单条记录和 Parser，通过 Add 添加可见消息。禁止执行历史指令。
+2. 在 Registry 注册 ID、名称、能力、可执行入口和两个函数。Resume 留空表示只读，工作台和向导按注册表展示。不要用会话标题推断目录。
+3. 可运行示例见 [TestAdditionalReadOnlyAdapter](internal/adapters/parser_test.go)。执行 `go test ./internal/adapters -run TestAdditionalReadOnlyAdapter -v`，将合成输入换成新协议的最小例子，覆盖缺字段、损坏行、隐藏内容、工具结果与错误。
+4. 需要支持写入时，另外实现目标编码、启动、回读、冲突处理和撤回。在 internal/migration 明确允许的字段和降级方式，在 internal/transport 补全含重复请求的测试，再开放目标入口。新事件须考虑旧收据和既有 schema。
 
-## 验收与提交
+## 验收
 
-离线冒烟可运行 python3 -B -m unittest test_relay.Test.test_directions test_events33。完整测试使用 unittest discover。需要真实客户端时单独征得授权，在全新合成工作区核验源哈希、目标 ID、项目树及恢复后的文件差异。模型调用和 GUI 测试与离线测试分别报告。
+参照 [构建说明](README.md) 运行测试、静态检查、竞态检测和打包。更改消息边界时同步 [协议](docs/contract.md)。可用 `go test ./internal/transport -run TestDirections -v` 单独验证多方向写入。测试中的 Codex 子进程只模拟本机协议。
 
-仓库默认忽略新文件。逐个审核后在 .gitignore 增加精确例外，再用 git add -- 文件名。提交前核对 git diff --cached、git diff --cached --check 和 git ls-files。严禁上传转录、截图、收据、配置、令牌、日志或未经许可的资源。不要用强制添加绕过忽略规则。
+提交前检查 `git diff --cached --check` 和 `git diff --cached --stat`。仅逐项添加已审核文件。新文件受白名单约束。不要上传真实转录、收据、截图、日志、令牌或个人路径。需要真实客户端时先取得授权，仅在独立合成目录中操作，分别记录项目树、目标 ID、源哈希和文件变化。不要擅自调用模型或变更账户配置。

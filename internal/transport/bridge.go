@@ -1,0 +1,72 @@
+package transport
+
+import (
+	"encoding/json"
+	"github.com/aconeshana/easy-session/internal/adapters"
+	"github.com/aconeshana/easy-session/internal/catalog"
+	. "github.com/aconeshana/easy-session/internal/core"
+	"github.com/aconeshana/easy-session/internal/migration"
+	"github.com/aconeshana/easy-session/internal/recap"
+	"github.com/aconeshana/easy-session/internal/store"
+	"io"
+	"os"
+)
+
+func Handle(e *Env, q M) (result any) {
+	defer func() {
+		if err := recover(); err != nil {
+			msg := "无法完成操作，请检查文件、工具安装及收据"
+			if f, ok := err.(Fault); ok {
+				msg = f.Error()
+			}
+			result = M{"error": msg}
+		}
+	}()
+	e.Job = q.S("job")
+	e.Check()
+	row := q.Obj("row")
+	switch q.S("op") {
+	case "library":
+		return catalog.Library(e)
+	case "logs":
+		return store.Logs(e)
+	case "list":
+		return catalog.List(e)
+	case "sample":
+		dir := e.Root + "/demo"
+		Must(os.MkdirAll(dir, 0700))
+		path := dir + "/transcript.jsonl"
+		if !Regular(path) {
+			adapters.WriteNew(path, []byte("{\"type\":\"USER_INPUT\",\"content\":\"Sample LIME74\"}\n{\"type\":\"PLANNER_RESPONSE\",\"content\":\"Label accepted.\"}\n"), 0600)
+		}
+		return M{"src": "AG App", "id": "demo", "path": path, "title": "LIME74", "cwd": dir}
+	case "preview":
+		v, _ := migration.Preview(e, row)
+		return v
+	case "recap":
+		version := recap.Version(row)
+		v, _ := migration.Preview(e, row)
+		return recap.Run(e, q, v, version, recap.Generate)
+	case "create":
+		return migration.Create(e, q)
+	case "organize":
+		return migration.Organize(e, q)
+	case "sourcePreview":
+		return migration.Source(e, q)
+	case "retrySource", "workspace", "verifyDesk", "link", "undo", "launchPreview", "terminal":
+		return migration.Manage(e, q)
+	default:
+		return M{"error": "未知操作"}
+	}
+}
+func Serve(e *Env, in io.Reader, out io.Writer) {
+	enc := json.NewEncoder(out)
+	enc.SetEscapeHTML(false)
+	e.Progress = func(s string) { _ = enc.Encode(M{"progress": s}) }
+	var q M
+	if json.NewDecoder(in).Decode(&q) != nil {
+		_ = enc.Encode(M{"error": "请求格式错误"})
+		return
+	}
+	_ = enc.Encode(Handle(e, q))
+}

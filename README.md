@@ -4,19 +4,31 @@
 
 # EasySession
 
-在 Mac 上按工具和项目查找本地编程会话，核对历史，再把选中的内容交给另一个工具继续。当前代码基于 3.3.2，使用 SwiftUI、AppKit 和 Python 标准库。
+在 Mac 上按工具和项目查找本地编程会话，核对历史，再把选中的内容交给另一个工具继续。4.0 使用 SwiftUI、AppKit 和随应用打包的 Go 后端。安装后不需要额外的语言运行时。
 
 为兼容旧版，保留原有 bundle ID、SessionRelay 数据目录和版本化协议标识。请勿同时运行两个版本。
 
 ## 本地构建
 
-需要 Apple Silicon、macOS 14 以上、支持目标系统的 Xcode 命令行工具和 Homebrew Python 3.14。应用使用 /opt/homebrew/bin/python3，命令行工具按需从 ~/.local/bin 查找。离线单元测试无需登录。
+开发环境需要 Apple Silicon、macOS 14 以上、Xcode 命令行工具和 Go 1.26 或更新版本。SQLite 使用 CGO，构建需要系统 C 编译器。首次下载依赖后可以离线执行测试。命令行工具按需从 ~/.local/bin 查找。
 
 ```sh
-/opt/homebrew/bin/python3 -B -m unittest discover -v
+go mod download
+go mod verify
+go test ./...
+go vet ./...
+go test -race ./...
 bash build.sh
-codesign --verify --strict dist/EasySession.app
+codesign --verify --deep --strict dist/EasySession.app
+bash smoke.sh
 open dist/EasySession.app
+```
+
+签名应用自测需要图形登录环境。它在独立临时目录中验证菜单栏、项目分组、排序、快速搜索、合成预览、生成交接文件与撤回，不调用模型。后端也可单独构建。
+
+```sh
+go build -o dist/easysession ./cmd/easysession
+printf '%s\n' '{"op":"logs"}' | HOME="$(mktemp -d)" dist/easysession
 ```
 
 构建使用本机临时签名，没有公证。已有构建移入 dist 下的 previous 目录，不改动已安装的应用。工具图标在运行时取自本机应用，缺失时使用系统占位图。仓库不分发厂商图片。
@@ -27,6 +39,8 @@ open dist/EasySession.app
 2. 选择目标和已有工作目录。在核对页从最新一轮往上查看，排除不需要的消息。工具事件需显式勾选。
 3. 检查敏感内容后再生成目标。Codex Desktop 可能要求确认工作目录，打开后请展开项目核对实际归属。
 4. 在迁移记录中查看收据。agy 需要将交接文档作为新会话的背景提交，再关联这个新 ID。仅当接收服务获准处理内容时才发送。
+
+新迁入标题采用「【from Claude Code】 原始标题」这样的格式。Codex 桌面端和 CLI 写入原生标题，Claude Code 和 agy 在本地收据显示建议标题。既有会话不会批量改名。
 
 本地预览不调用模型。可选 AI Recap 和目标工具续聊可能向所选服务提交内容并消耗额度。过滤规则不能识别所有敏感信息。收据、选中事件和交接文本可能含明文，存放在 ~/Library/Application Support/SessionRelay。归档或移除前查看作用范围。撤回受目标状态和内容校验限制，不能代替备份。
 
