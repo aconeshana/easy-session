@@ -29,7 +29,7 @@ func ag(p *Parser, x M) {
 	case "SKILL":
 		p.Add("skill", x.S("name"))
 	case "CHECKPOINT":
-		p.Add("summary", s)
+		p.Add("summary", First(x.S("summary"), s))
 	default:
 		p.unknown[First(k, "invalid")]++
 	}

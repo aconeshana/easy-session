@@ -26,6 +26,8 @@ func Handle(e *Env, q M) (result any) {
 	e.Check()
 	row := q.Obj("row")
 	switch q.S("op") {
+	case "history":
+		return history(e, row, q)
 	case "listPreview":
 		version := row.S("previewVersion")
 		if version == "" || version != recap.Version(row) {
@@ -57,13 +59,15 @@ func Handle(e *Env, q M) (result any) {
 		version := recap.Version(row)
 		v, _ := migration.Preview(e, row)
 		return recap.Run(e, q, v, version, recap.Generate)
+	case "window", "checkpointRecap":
+		return migration.Review(e, q)
 	case "create":
 		return migration.Create(e, q)
 	case "organize":
 		return migration.Organize(e, q)
 	case "sourcePreview":
 		return migration.Source(e, q)
-	case "retrySource", "workspace", "verifyDesk", "link", "undo", "launchPreview", "terminal":
+	case "appHandoff", "verifyApp", "retrySource", "workspace", "verifyDesk", "link", "undo", "launchPreview", "terminal":
 		return migration.Manage(e, q)
 	default:
 		return M{"error": "未知操作"}

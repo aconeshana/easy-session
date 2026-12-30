@@ -4,23 +4,35 @@ import AppKit
 struct Steps:View {
     let step:Int
     var desktop=false
+    var withSummary=false
+    var showingSummary=false
+    var current:Int {step + ((showingSummary || (withSummary && step>=3)) ? 1:0)}
+    var titles:[String]{["目标与项目","核对历史"]+(withSummary ? ["摘要"]:[])+["导入",desktop ? "核对桌面":"完成"]}
     var body:some View {
         HStack(spacing:10){
-            ForEach(1...4,id:\.self){i in
+            ForEach(1...titles.count,id:\.self){i in
                 if i>1{Rectangle().fill(Color.secondary.opacity(0.25)).frame(width:24,height:1)}
                 ZStack{
-                    Circle().fill(i<=step ? accent:Color.secondary.opacity(0.16))
-                    if i<step {Image(systemName:"checkmark").foregroundStyle(.white)}
-                    else{Text(String(i)).foregroundStyle(i==step ? Color.white:Color.secondary)}
+                    RoundedRectangle(cornerRadius:7,style:.continuous).fill(i==current ? Stone.action : i<current ? Stone.success.opacity(0.13):Color.secondary.opacity(0.1))
+                    if i<current {Image(systemName:"checkmark").foregroundStyle(Stone.success)}
+                    else{Text(String(i)).foregroundStyle(i==current ? Stone.onAction:Stone.muted)}
                 }.frame(width:23,height:23).font(.caption.bold())
-                Text(["目标与项目","核对历史","导入",desktop ? "核对桌面":"完成"][i-1]).font(.callout.weight(i==step ? .bold:.regular)).foregroundStyle(i==step ? Color.primary:.secondary)
+                Text(titles[i-1]).font(.callout.weight(i==current ? .bold:.regular)).foregroundStyle(i==current ? Color.primary:.secondary)
             }
         }
     }
 }
 struct Round:View {
-    let t:Object
+    let summary:Object
     let i:Int
+    let query:Object
+    @State private var detail:Object?
+    var t:Object { expanded && detail?["error"] == nil ? detail ?? summary : summary }
+    init(t:Object,i:Int,query:Object = [:]) {
+        self.summary=t
+        self.i=i
+        self.query=query
+    }
     @State var expanded=false
     var body:some View {
         HStack(alignment:.top,spacing:14) {
@@ -29,7 +41,7 @@ struct Round:View {
                 Rectangle().fill(accent.opacity(0.17)).frame(width:1)
             }
             VStack(alignment:.leading,spacing:12){
-                if !t.s("time").isEmpty {Text(String(t.s("time").prefix(19)).replacingOccurrences(of:"T",with:" ")).font(.caption).foregroundStyle(.secondary)}
+                if !t.s("time").isEmpty {Text(String(t.s("time").prefix(19)).replacingOccurrences(of:"T",with:" ")).font(.caption).foregroundStyle(Stone.muted)}
                 Readable(t.s("input")).font(.system(size:15)).lineSpacing(4).textSelection(.enabled).fixedSize(horizontal:false,vertical:true)
                 VStack(alignment:.leading,spacing:10){
                     Button{expanded.toggle()}label:{
@@ -44,185 +56,163 @@ struct Round:View {
                         }.font(.callout.weight(.medium)).contentShape(Rectangle())
                     }.buttonStyle(.plain)
                     if let files=t["files"] as? [String],!files.isEmpty {
-                        Label(files.joined(separator:"   "),systemImage:"doc").foregroundStyle(.secondary).font(.caption).lineLimit(expanded ? nil:1)
+                        Label(files.joined(separator:"   "),systemImage:"doc").foregroundStyle(Stone.muted).font(.caption).lineLimit(expanded ? nil:1)
                     }
                     if expanded{
                         Divider()
+                        if !query.isEmpty && detail == nil { ProgressView().controlSize(.small) }
+                        if let error=detail?["error"] as? String { Text(error).foregroundStyle(Stone.muted) }
                         if let tools=t["tools"] as? [String],!tools.isEmpty {Text(tools.joined(separator:"  ")).font(.caption.monospaced()).foregroundStyle(accent)}
-                        let output=t["output"] as? [String] ?? []
-                        ForEach(output.indices,id:\.self){n in Readable(output[n]).textSelection(.enabled).lineSpacing(3)}
-                        Text("可见回复节选   ·   \(t.number("results")) 条工具结果未展开").font(.caption).foregroundStyle(.secondary)
-                    }
-                }.padding(13).background(Color(nsColor:.controlBackgroundColor),in:RoundedRectangle(cornerRadius:12))
-            }.padding(.bottom,20)
-        }
-    }
-}
-struct Preferences:View {
-    @AppStorage("recapEngine") var engine="本机"
-    @AppStorage("recapClaudeModel") var claudeModel=""
-    @AppStorage("recapLauncher") var launcher=""
-    @Environment(\.dismiss) var dismiss
-    var body:some View {
-        VStack(alignment:.leading,spacing:18){
-            HStack{Text("Recap 设置").font(.title2.bold());Spacer();Button("完成"){dismiss()}.keyboardShortcut(.defaultAction)}
-            Picker("",selection:$engine){ForEach(["本机","Codex","Claude"],id:\.self){Text($0)}}.labelsHidden().pickerStyle(.segmented)
-            if engine=="本机" {Label("仅提取对话线索，不调用模型",systemImage:"lock")}
-            else {
-                HStack{Badge(src:engine);Text(engine=="Claude" ? "Claude Code":"Codex App Server").font(.headline)}
-                if engine=="Codex" {
-                    Text("沿用 Codex 当前配置和登录状态")
-                } else {
-                    TextField("模型，留空沿用本机",text:$claudeModel)
-                    Text(launcher.isEmpty ? "~/.local/bin/claude":launcher).lineLimit(1).truncationMode(.middle)
-                    HStack{
-                        Button("选取可信启动器…"){
-                            let p=NSOpenPanel();p.showsHiddenFiles=true
-                            if p.runModal() == .OK,let u=p.url {launcher=u.path}
+                        if query.isEmpty || (detail != nil && detail?["error"] == nil) {
+                            let output=t["output"] as? [String] ?? []
+                            ForEach(output.indices,id:\.self){n in Readable(output[n]).textSelection(.enabled).lineSpacing(3)}
+                            Text("可见回复节选   ·   \(t.number("results")) 条工具结果未展开").font(.caption).foregroundStyle(Stone.muted)
                         }
-                        Button("恢复默认"){launcher=""}
                     }
-                    Text("仅选可信且原样转发参数的启动器。禁止跳过权限检查。").foregroundStyle(.secondary)
-                }
-                Text("每次发送前核对文本。使用 CLI 既有认证和模型额度，不要在这里输入密钥。").font(.callout)
-            }
-            Divider()
-            Label("agy 暂未提供可核验的全工具禁用模式",systemImage:"info.circle").font(.caption).foregroundStyle(.secondary)
-        }.padding(24).frame(width:454).textFieldStyle(.roundedBorder)
+                }.padding(13).frost(12)
+            }.padding(.bottom,20)
+        }.task(id:expanded) {
+            guard expanded, !query.isEmpty else { detail = nil; return }
+            let result = await HistoryLoader.detail(query)
+            if !Task.isCancelled { detail = result }
+        }
     }
 }
 struct Journey:View {
     @ObservedObject var data:Store
-    @State var tab="对话"
-    @State var prefs=false
-    @State var consent=false
+    @State var seededFor=""
     @State var eventSheet=false
     var packet:Object{p["packet"] as? Object ?? [:]}
     var records:[Object]{packet["events"] as? [Object] ?? []}
-    var eventsButton:some View {
-        Button{eventSheet=true}label:{Label("历史事件 \(data.eventIDs.count)/\(records.count)",systemImage:"list.bullet.rectangle")}.help("选择带入目标的历史事件")
+    var eventTarget:String{desk ? "Codex Desktop":dest}
+    var choices:EventChoices {EventChoices(events:records,target:eventTarget,excluded:data.excluded)}
+    @ViewBuilder var eventsButton:some View {
+        let count=records.count+packet.number("omitted")
+        if records.isEmpty {
+            Text("历史事件 · "+choices.reason).font(.caption).foregroundStyle(Stone.muted)
+        } else {
+            Button{eventSheet=true}label:{
+                Label("历史事件  识别 \(count) · 可迁入 \(choices.allowed.count) · 已选 \(data.eventIDs.count)",systemImage:"list.bullet.rectangle")
+            }.help("查看已识别的记录及安全结果，按需取消")
+        }
     }
-    @AppStorage("recapEngine") var engine="本机"
-    @AppStorage("recapClaudeModel") var claudeModel=""
-    @AppStorage("recapLauncher") var launcher=""
     var r:Object{data.row}
     var p:Object{data.plan}
     var dest:String{data.target}
     var desk:Bool{dest=="Codex" && data.desktop}
     var timeline:[Object] {p["timeline"] as? [Object] ?? []}
     var items:[[String]] {p["items"] as? [[String]] ?? []}
+    var window:Object{data.windowPlan}
+    var need:Bool{window.yes("requiresReview")}
+    var recalculationKey:String {"\(data.step)-\(dest)-\(data.excluded.sorted())-\(p.s("sourceHash"))"}
+    var appTarget:Bool {dest=="AG App"}
+    var targetName:String {appTarget ? "Antigravity App" : desk ? "Codex Desktop":dest=="Codex" ? "Codex CLI":dest=="Claude" ? "Claude Code":"Antigravity CLI"}
     var kept:[Int] {items.indices.filter{!data.excluded.contains($0)}}
     var body:some View {
         VStack(alignment:.leading,spacing:16){
             switch data.step {
             case 0:overview
             case 1:destination
-            case 2:review
+            case 2:if data.showingSummary {SummaryStep(data:data)}else{review}
             default:running
             }
         }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
-        .onChange(of:data.demoTab){_,v in if v=="Events"{eventSheet=true}else if v=="CloseEvents"{eventSheet=false}else{tab=v}}
+        .onChange(of:data.demoTab){_,v in if v=="Events"{eventSheet=true}else if v=="CloseEvents"{eventSheet=false}}
         .sheet(isPresented:$eventSheet){EventPanel(data:data,target:desk ? "Codex Desktop":dest)}
-        .onChange(of:data.excluded){_,values in
-            data.eventIDs.subtract(records.filter{values.contains($0.number("index"))}.map{$0.number("seq")})
+        .task(id:recalculationKey){
+            guard data.step==2,!data.excluded.isEmpty,!kept.isEmpty,window.isEmpty,!data.shots else{return}
+            do { try await Task.sleep(for:.milliseconds(320)) } catch { return }
+            guard !Task.isCancelled, data.panel, !data.busy else{return}
+            data.checkpoint()
         }
-        .onChange(of:dest){_,_ in data.eventIDs=[]}
-        .onChange(of:data.desktop){_,_ in data.eventIDs=[]}
-        .sheet(isPresented:$prefs){Preferences()}
-        .sheet(isPresented:$consent){sendSheet}
+        .onChange(of:data.excluded){_,_ in
+            data.resetSummary();data.revised=[:]
+            data.eventIDs.formIntersection(Set(choices.allowed.map{$0.number("seq")}))
+        }
+        .onChange(of:dest){_,_ in data.resetSummary();data.revised=[:]}
+        .onChange(of:data.step){_,step in
+            if step==2 && seededFor != eventTarget {
+                seededFor=eventTarget
+                data.eventIDs=choices.defaults
+            }
+        }
+    }
+    func historyQuery(_ turn:Object)->Object {
+        guard !p.s("historyVersion").isEmpty else { return [:] }
+        return ["op":"history","row":["src":r.s("src"),"path":r.s("path"),"id":r.s("id")],
+                "historyVersion":p.s("historyVersion"),"start":turn.number("line"),"end":turn.number("end")]
     }
     var overview:some View {
-        VStack(alignment:.leading,spacing:14){
+        let timeline=self.timeline
+        return VStack(alignment:.leading,spacing:14){
             HStack(spacing:12){
                 Badge(src:r.s("src"),size:42)
                 VStack(alignment:.leading,spacing:4){
                     Text(r.displayTitle).font(.title3.bold()).lineLimit(1)
-                    Text(r.folder+"    "+String(timeline.count)+" 轮用户输入").foregroundStyle(.secondary)
+                    Text(r.folder+"    "+String(timeline.count)+" 轮用户输入").foregroundStyle(Stone.muted)
                 }
                 Spacer()
-                Picker("",selection:$tab){Text("对话").tag("对话");Text("Recap").tag("Recap")}.labelsHidden().pickerStyle(.segmented).frame(width:148)
             }
             Divider()
-            if tab=="对话" {
                 if timeline.isEmpty{ContentUnavailableView("没有可识别的用户输入",systemImage:"text.bubble")}
                 else {
                     ScrollViewReader{scroll in
                         ScrollView{LazyVStack(alignment:.leading,spacing:0){
-                            ForEach(timeline.indices,id:\.self){i in Round(t:timeline[i],i:i).id(i)}
-                        }.padding(.trailing,6)}
+                            ForEach(timeline.indices,id:\.self){i in
+                                Round(t:timeline[i],i:i,query:historyQuery(timeline[i])).id(i)
+                            }
+                        }.padding(.trailing,6)}.defaultScrollAnchor(.bottom)
                         HStack{
-                            Button("首轮"){scroll.scrollTo(0,anchor:.top)}
-                            Button("末轮"){scroll.scrollTo(timeline.count-1,anchor:.top)}
+                            Button("最旧",systemImage:"arrow.up"){scroll.scrollTo(0,anchor:.top)}
+                            Button("最新",systemImage:"arrow.down"){scroll.scrollTo(timeline.count-1,anchor:.bottom)}
                             Spacer()
-                            Text("总耗时按首末事件计算").font(.caption).foregroundStyle(.secondary)
+                            Text("总耗时按首末事件计算").font(.caption).foregroundStyle(Stone.muted)
                         }
                     }
                 }
-            } else {summary}
             Divider()
             HStack{
-                if !records.isEmpty{eventsButton}
-                Button{prefs=true}label:{Label("Recap 设置",systemImage:"gearshape")}.buttonStyle(.plain)
                 Spacer()
-                Button{data.step=1}label:{Label("迁移到…",systemImage:"arrow.right")}.buttonStyle(.borderedProminent).controlSize(.large)
+                Button{data.preparePlan { data.step=1 }}label:{Label("迁移到…",systemImage:"arrow.right")}.buttonStyle(StoneButton(primary:true)).controlSize(.large)
             }
         }
-    }
-    var summary:some View {
-        VStack(alignment:.leading,spacing:12){
-            HStack{
-                if data.cache["fields"] != nil {
-                    Picker("",selection:$data.ai){
-                        Text("本地提取").tag(false);Text(data.cache.s("engine")+(data.cache.yes("stale") ? " · 已过期":"")).tag(true)
-                    }.labelsHidden().pickerStyle(.segmented).frame(width:226)
-                } else{Label("本地提取",systemImage:"lock")}
-                Spacer()
-                if engine=="本机"{Button("选择模型入口"){prefs=true}}
-                else{Button(data.busy ? "生成中…":"使用 "+engine+" 生成…"){consent=true}.disabled(p.s("payload").isEmpty)}
-            }
-            ScrollView{
-                VStack(alignment:.leading,spacing:16){
-                    ForEach(["标题","目标","进展","决策","改动","待办","下一步"],id:\.self){key in
-                        HStack(alignment:.firstTextBaseline,spacing:14){
-                            Text(key).foregroundStyle(.secondary).frame(width:52,alignment:.leading)
-                            Text(data.summary.s(key)).font(key=="标题" ? .headline:.body).lineSpacing(4).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading)
-                        }
-                    }
-                }.padding(18).background(Color(nsColor:.controlBackgroundColor),in:RoundedRectangle(cornerRadius:14))
-            }
-        }
-    }
-    var sendSheet:some View {
-        VStack(alignment:.leading,spacing:15){
-            Text("发送给 "+engine+" 的模型服务？").font(.title2.bold())
-            Text("仅发送下方节选，可能计费。请核对隐私和服务商。")
-            ScrollView{Text(p.s("payload")).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading).padding()}.background(.quaternary,in:RoundedRectangle(cornerRadius:10))
-            HStack{
-                Button("取消"){consent=false}.keyboardShortcut(.cancelAction)
-                Spacer()
-                Button("仅发送这一次"){
-                    consent=false
-                    data.ask(["engine":engine,"model":engine=="Codex" ? "":claudeModel,"launcher":launcher])
-                }.buttonStyle(.borderedProminent)
-            }
-        }.padding(24).frame(width:582,height:465)
     }
     var route:some View {
-        HStack(spacing:12){
-            Badge(src:r.s("src"),size:40)
-            Text(r.s("src")).font(.headline)
-            Image(systemName:"arrow.right").foregroundStyle(.secondary)
-            Badge(src:dest,size:40)
-            Text(desk ? "Codex Desktop":dest=="agy" ? "Antigravity CLI":dest+" CLI").font(.headline)
+        HStack(spacing:10){
+            Badge(src:r.s("src"),size:28)
+            Text(r.displayTitle).font(.headline).lineLimit(1)
+            Image(systemName:"arrow.right").foregroundStyle(Stone.muted)
+            Badge(src:dest,size:28)
+            Text(targetName).font(.headline).fixedSize()
             Spacer()
-            Text(r.folder).lineLimit(1).foregroundStyle(.secondary)
+            Text(r.folder).foregroundStyle(Stone.muted).lineLimit(1)
         }
     }
-    var destination:some View {
-        VStack(alignment:.leading,spacing:18){
-            route
-            Divider()
-            Text("目标入口").font(.headline)
+    var sourceLabel:String {data.tools.first{$0.s("src")==r.s("src")}?.s("name") ?? r.s("src")}
+    var directoryHint:String {
+        switch dest{
+        case "Claude":return "预计会话目录"
+        case "agy","AG App":return "本机交接目录"
+        default:return "默认会话目录"
+        }
+    }
+    func pathLine(_ label:String,_ path:String)->some View{
+        HStack(alignment:.firstTextBaseline){
+            Text(label).foregroundStyle(Stone.muted).frame(width:100,alignment:.leading)
+            Text(path.isEmpty ? "尚未确定":path).textSelection(.enabled).lineLimit(2).truncationMode(.middle).help(path)
+            Spacer()
+        }.font(.callout)
+    }
+    @ViewBuilder var destination:some View {
+        ScrollView{VStack(alignment:.leading,spacing:14){
+            HStack(spacing:12){
+                Badge(src:r.s("src"),size:36)
+                VStack(alignment:.leading,spacing:4){
+                    Text(r.displayTitle).font(.title3.bold()).lineLimit(1)
+                    Text("来自 "+sourceLabel).lineLimit(1).truncationMode(.middle).foregroundStyle(Stone.muted).help(data.sourceFolder)
+                }
+            }
+            Text("迁移到").font(.headline)
             LazyVGrid(columns:[GridItem(.flexible()),GridItem(.flexible())],spacing:10){
                 ForEach(data.tools.indices,id:\.self){ index in
                     let tool=data.tools[index]
@@ -232,71 +222,91 @@ struct Journey:View {
                             tile(id,"Codex Desktop","登记项目并导入历史",true,!p.yes("desktop"))
                             tile(id,"Codex CLI","仅模型上下文",false,false)
                         } else {
-                            tile(id,tool.s("name"),tool.s("cap"),false,!tool.yes("target"))
+                            tile(id,tool.s("name"),id=="AG App" ? "新会话转交" : id=="agy" ? "在新会话中继续":id=="Claude" ? "在终端恢复对话":"仅可作为来源",false,!tool.yes("target"))
                         }
                     }
                 }
             }
-            Text("工作目录").font(.headline)
-            HStack{
-                Image(systemName:"folder")
-                Text(r.s("cwd").isEmpty ? "请选择已有目录":r.s("cwd")).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
-                Spacer()
-                Button("选择…"){
-                    let picker=NSOpenPanel();picker.canChooseDirectories=true;picker.canChooseFiles=false
-                    if picker.runModal() == .OK,let u=picker.url {
-                        data.eventIDs=[]
-                        data.row["cwd"]=u.path
-                        data.request(["op":"preview","row":data.row]){data.plan=$0 as? Object ?? [:];data.excluded=[]}
-                    }
-                }
-            }.padding(12).background(.quaternary,in:RoundedRectangle(cornerRadius:10))
-            if desk {
-                Label("在 Codex 中打开目录，由你确认文件夹信任。沿用当前模型。",systemImage:"folder.badge.checkmark").font(.caption).foregroundStyle(.secondary)
+            VStack(alignment:.leading,spacing:9){
+                pathLine("源项目",data.sourceFolder)
+                pathLine("来源文件",r.s("path"))
+                if !p.s("sourceIndex").isEmpty {pathLine("可用本地索引",p.s("sourceIndex"))}
+                Divider()
+                pathLine("目标项目",p.yes("projectAvailable") ? r.s("cwd"):"")
+                pathLine(directoryHint,(p["destinationRoots"] as? Object)?.s(dest) ?? "")
+            }.padding(12).frost(8)
+            if !p.yes("projectAvailable"){
+                Label(r.s("cwd").isEmpty ? "无法确定唯一本地项目。请在源工具中核对关联，再重新预览。":"源项目目录不可用。请恢复原目录，再重新预览。",systemImage:"exclamationmark.triangle").foregroundStyle(.orange)
+            }else{
+                Text(appTarget ? "仅准备本地交接文件。打开 App 后按 ⇧⌘K 选择目标项目，在新会话粘贴并发送。":dest=="agy" ? "沿用源项目。提交交接内容后，Antigravity CLI 才会建立新会话。":"沿用源项目，不复制代码。实际文件位置见迁移记录。"+(desk ? "首次打开可能需要确认信任。":"")).font(.callout).foregroundStyle(Stone.muted)
             }
-            Spacer()
+        }.frame(maxWidth:.infinity,alignment:.leading).padding(.horizontal,2)}
             HStack{
-                Button("查看对话"){data.step=0}
+                Button("查看对话"){if p["historyVersion"] == nil && !data.shots {data.loadHistory()} else {data.step=0}}
                 Spacer()
-                Button("核对历史"){data.step=2}.buttonStyle(.borderedProminent).controlSize(.large).disabled(r.s("cwd").isEmpty)
+                Button("下一步"){data.step=2}.buttonStyle(StoneButton(primary:true)).controlSize(.large).disabled(!p.yes("projectAvailable"))
             }
-        }
     }
     func tile(_ src:String,_ name:String,_ hint:String,_ desktop:Bool,_ off:Bool)->some View {
         let selected=src==dest && desktop==desk && !off
         return Button{data.target=src;data.desktop=desktop}label:{
             HStack(spacing:12){
                 Badge(src:src)
-                VStack(alignment:.leading,spacing:4){Text(name).font(.headline);Text(hint).font(.caption).foregroundStyle(.secondary)}
+                VStack(alignment:.leading,spacing:4){Text(name).font(.headline);Text(hint).font(.caption).foregroundStyle(Stone.muted)}
                 Spacer()
                 Image(systemName:selected ? "checkmark.circle.fill":off ? "lock":"circle").foregroundStyle(selected ? accent:Color.secondary)
-            }.padding(14).background(selected ? accent.opacity(0.09):Color(nsColor:.controlBackgroundColor),in:RoundedRectangle(cornerRadius:13)).overlay(RoundedRectangle(cornerRadius:13).stroke(selected ? accent:Color.primary.opacity(0.09)))
+            }.padding(14).frost(12,selected:selected)
         }.buttonStyle(.plain).disabled(off)
     }
+    @ViewBuilder var windowBar:some View {
+        if !kept.isEmpty && window.isEmpty && !data.shots{
+            HStack {
+                if data.error.isEmpty{Label("正在核对所选消息…",systemImage:"clock").foregroundStyle(Stone.muted)}
+                else {Button("重试"){data.checkpoint()}}
+            }
+        }else if !kept.isEmpty{
+            if need { Label("对话较长，下一步需补充摘要",systemImage:"text.alignleft").foregroundStyle(Stone.muted) }
+            else {
+                HStack{
+                    Label(window.s("mode")=="REUSE" ? "沿用已有摘要 · 不依赖大模型":"不依赖大模型",systemImage:"lock").foregroundStyle(Stone.muted)
+                    Spacer()
+                    Toggle("下一步补充摘要",isOn:$data.wantsSummary).toggleStyle(.checkbox)
+                        .onChange(of:data.wantsSummary){_,on in if !on {data.resetSummary()}}
+                }.font(.callout)
+            }
+        }
+    }
     var review:some View {
-        VStack(alignment:.leading,spacing:14){
+        VStack(alignment:.leading,spacing:12){
             route
             HStack{
-                Text("保留 \(kept.count) / \(items.count) 条").font(.headline)
+                MessageSelection(total:items.count,excluded:$data.excluded)
                 Spacer()
-                let filters=(p["warnings"] as? Object)?["warnings"] as? Object
-                Label("脱敏 "+String(filters?.number("脱敏") ?? 0)+" 项",systemImage:"lock.shield").foregroundStyle(.secondary)
-                if !records.isEmpty{eventsButton}
-                Button("全部选中"){data.excluded=[]}
-                Button("全部排除"){data.excluded=Set(items.indices)}
+                eventsButton
             }
+            if !records.isEmpty && !choices.reason.isEmpty {Text(choices.reason).foregroundStyle(Stone.muted).font(.caption)}
+            windowBar
             ReviewTimeline(data:data,items:items)
-            if let counts=p["counts"] as? Object,counts.number("省略")+counts.number("长消息截断")+counts.number("末段截断")>0 {
-                Label("已省略 \(counts.number("省略")) 条，截断 \(counts.number("长消息截断")+counts.number("末段截断")) 条",systemImage:"scissors").font(.caption).foregroundStyle(.orange)
-            }
-            DisclosureGroup("兼容性与脱敏"){
-                Text("保留最近 24,000 字，优先保留最新用户输入。其他消息每条最多 4,000 字。原始工具输出、附件内容、隐藏推理不转移。请排除敏感信息。").font(.caption)
+            DisclosureGroup("隐私与迁移范围"){
+                VStack(alignment:.leading,spacing:6){
+                    Text("已尝试遮盖密钥等敏感内容，请再检查私密信息。保留的对话、工具参数和结果仍以明文保存在本机。")
+                    Text("只向目标带入选中的工具记录，不重新执行命令。超长内容可按索引查看。排除消息后不沿用原摘要。")
+                    DisclosureGroup("技术详情"){
+                        let filters=(p["warnings"] as? Object)?["warnings"] as? Object
+                        Text("过滤 \(filters?.number("脱敏") ?? 0) 项 · 工具配对 \(window.number("pairs")) · 未配对 \(window.number("unpaired")) · 缺行 \(window.number("gaps"))")
+                        Text("\(window.s("state")) · \(window.number("lines")) 行 · 估算 \(window.number("projectedBytes")) / \(window.number("limit")) 字节")
+                    }
+                }.font(.callout).foregroundStyle(Stone.muted).frame(maxWidth:.infinity,alignment:.leading).padding(.top,4)
             }
             HStack{
                 Button("返回"){data.step=1}
                 Spacer()
                 if let first=kept.first,items[first][0] != "user"{Text("请从用户消息开始").foregroundStyle(.orange)}
-                Button(dest=="agy" ? "确认生成交接文本":desk ? "导入并打开 Codex":"确认导入"){data.send(dest)}.buttonStyle(.borderedProminent).controlSize(.large).disabled(kept.first.map{items[$0][0] != "user"} ?? true)
+                else if !need && !data.wantsSummary {Text(appTarget ? "只准备本机转交内容，发送前可核对。":dest=="agy" ? "下一步只准备本机交接文件":"下一步将在目标项目创建会话").font(.caption).foregroundStyle(Stone.muted)}
+                Button("下一步"){
+                    if need || data.wantsSummary {data.enterSummary()}else{data.send(dest)}
+                }.buttonStyle(StoneButton(primary:true)).controlSize(.large)
+                    .disabled(window.isEmpty || (kept.first.map{items[$0][0] != "user"} ?? true))
             }
         }
     }
@@ -307,11 +317,11 @@ struct Journey:View {
             ForEach(data.stages.indices,id:\.self){i in
                 HStack(spacing:12){
                     if i==data.stages.count-1 && data.busy{ProgressView().controlSize(.small)}
-                    else{Image(systemName:!data.error.isEmpty && i==data.stages.count-1 ? "exclamationmark.circle":"checkmark.circle.fill").foregroundStyle(accent)}
+                    else{Image(systemName:!data.error.isEmpty && i==data.stages.count-1 ? "exclamationmark.circle":"checkmark.circle.fill").foregroundStyle(!data.error.isEmpty && i==data.stages.count-1 ? Color.red:Stone.success)}
                     Text(data.stages[i]).font(.headline)
                 }
             }
-            if data.busy && data.stages.last?.contains("文件夹信任")==true {Text("请切换到 Codex。仅在信任目标目录时确认，拒绝后请在这里取消。").foregroundStyle(.secondary)}
+            if data.busy && data.stages.last?.contains("文件夹信任")==true {Text("请切换到 Codex。仅在信任目标目录时确认，拒绝后请在这里取消。").foregroundStyle(Stone.muted)}
             if !data.busy {
                 Text("先在迁移记录中核对已有副本。相同任务会沿用收据。")
                 Button("返回检查"){data.step=2;data.error=""}

@@ -3,6 +3,9 @@ package adapters
 import . "github.com/aconeshana/easy-session/internal/core"
 
 func claude(p *Parser, x M) {
+	if x.B("isSidechain") || x.B("isCompactSummary") && x.B("isError") {
+		return
+	}
 	k := x.S("type")
 	switch {
 	case x.B("isCompactSummary") || k == "summary":

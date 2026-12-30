@@ -48,6 +48,7 @@ __pycache__/
 !/internal/**/
 !/cmd/**/*.go
 !/internal/**/*.go
+!/internal/migration/testdata/trace.txt
 !/macos/*.swift
 !/docs/contract.md
 !/smoke.sh

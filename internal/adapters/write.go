@@ -22,10 +22,14 @@ func WriteNew(path string, data []byte, perm os.FileMode) {
 
 var nonASCII = regexp.MustCompile(`[^a-zA-Z0-9]`)
 
+// ClaudeDirectory is shared with the preview. It has no filesystem side effects.
+func ClaudeDirectory(root, cwd string) string {
+	return root + "/" + nonASCII.ReplaceAllString(cwd, "-")
+}
 func Claude(root, cwd string, p *Plan, record Record) string {
 	key := nonASCII.ReplaceAllString(cwd, "-")
 	Require(len(key) <= 180, "项目路径过长")
-	dir := root + "/" + key
+	dir := ClaudeDirectory(root, cwd)
 	Must(os.MkdirAll(dir, 0700))
 	Require(Real(dir) == Real(root)+"/"+key, "项目目录链接无效")
 	sid := ID()

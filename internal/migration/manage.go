@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 )
 
 func archive(e *Env, r M, restore bool) {
@@ -90,9 +91,11 @@ func Manage(e *Env, q M) M {
 	defer unlock()
 	r := store.Receipt(e, key)
 	dir := store.Folder(e, key)
-	ready := Has(r.S("state"), "已回读", "仅交接文本", "已关联 agy 新会话")
+	ready := Has(r.S("state"), "已回读", "待交接 JSON", "仅交接文本", "已关联 agy 新会话")
 	path := r.S("path")
 	switch q.S("op") {
+	case "appHandoff", "verifyApp":
+		return appHandoff(e, r, dir, q.S("op") == "verifyApp")
 	case "retrySource":
 		Require(r.S("target") == "Codex" && !r.B("desktop"), "请从原始会话重新预览")
 		var found []M
@@ -116,6 +119,18 @@ func Manage(e *Env, q M) M {
 	case "launchPreview", "terminal":
 		Require(ready, "不可启动")
 		cmd, script := adapters.Command(e, r, q, false)
+		if q.S("op") == "terminal" && q.B("checkLaunch") {
+			exe := e.Bin + "/" + adapters.Lookup(r.S("target")).Executable
+			if r.S("target") == "Claude" {
+				exe = adapters.Launcher(e, q.S("launcher"))
+			}
+			if r.S("target") == "Codex" && (r.B("desktop") || r.B("bundledResume")) {
+				exe = e.Exe
+			}
+			info, err := os.Stat(exe)
+			Require(err == nil && info.Mode().IsRegular() && syscall.Access(exe, 1) == nil, "未找到可执行的目标工具。请检查安装或展开启动选项。")
+			Require(Dir(r.S("cwd")), "目标项目目录不可用")
+		}
 		if q.S("op") == "launchPreview" {
 			return r.Merge(M{"command": cmd, "launcher": q.S("launcher"), "tested": q.B("tested")})
 		}
@@ -132,7 +147,7 @@ func Manage(e *Env, q M) M {
 			Require(Within(path, e.Home+"/.codex/sessions") && strings.HasSuffix(path, id+".jsonl"), "路径不符")
 			archive(e, r, false)
 		} else {
-			Require(r.S("target") == "agy" && path == dir+"/context.txt" || r.S("target") == "Claude" && Within(path, e.Home+"/.claude/projects") && filepath.Base(path) == id+".jsonl", "路径不符")
+			Require(r.S("target") == "agy" && Has(path, dir+"/context.txt", dir+"/start.json") || r.S("target") == "Claude" && Within(path, e.Home+"/.claude/projects") && filepath.Base(path) == id+".jsonl", "路径不符")
 			dest := dir + "/withdrawn"
 			_, err := os.Lstat(dest)
 			Require(os.IsNotExist(err), "已撤回")
@@ -140,7 +155,7 @@ func Manage(e *Env, q M) M {
 		}
 		r.Merge(M{"state": "已撤回", "command": ""})
 	case "link":
-		Require(r.S("target") == "agy" && r.S("state") == "仅交接文本" && path == dir+"/context.txt" && Regular(path) && Digest(path) == r.S("hash"), "交接文本已变化或不可用")
+		Require(r.S("target") == "agy" && Has(r.S("state"), "仅交接文本", "待交接 JSON") && Has(path, dir+"/context.txt", dir+"/start.json") && Regular(path) && Digest(path) == r.S("hash"), "交接文本已变化或不可用")
 		data, err := os.ReadFile(path)
 		Must(err)
 		info, err := os.Stat(path)

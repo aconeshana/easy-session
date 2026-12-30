@@ -47,7 +47,7 @@ func Library(env *Env) M {
 		if !filepath.IsAbs(path) {
 			path = env.Bin + "/" + path
 		}
-		tools = append(tools, M{"src": a.ID, "name": a.Name, "icon": a.Icon, "cap": a.Capability, "available": syscall.Access(path, 1) == nil, "target": a.Resume != ""})
+		tools = append(tools, M{"src": a.ID, "name": a.Name, "icon": a.Icon, "cap": a.Capability, "available": syscall.Access(path, 1) == nil, "target": a.CanReceive()})
 	}
 	for _, r := range List(env) {
 		k := UID(r)

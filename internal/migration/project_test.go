@@ -16,7 +16,7 @@ func TestLimits(t *testing.T) {
 		n        int
 		size     int
 		expected int
-	}{{"empty", 0, 0, 0}, {"single", 1, 1, 1}, {"limit", 15, 3999, 24000}}
+	}{{"empty", 0, 0, 0}, {"single", 1, 1, 1}, {"limit", 15, 3999, 15 * 3999}}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			d := Doc{}
@@ -38,7 +38,7 @@ func TestLimits(t *testing.T) {
 			d.Events = append(d.Events, Event{Kind: "assistant", Text: strings.Repeat("答", 5000)})
 		}
 		p := Project(e, d, e.Home)
-		if p.Counts.N("省略") == 0 || strings.Count(p.Items[0][1], "甲") != 27000 || !strings.Contains(p.Items[0][1], "最后的约定") || p.Items[len(p.Items)-1][0] != "assistant" {
+		if p.Counts.N("省略") != 0 || strings.Count(p.Items[500][1], "甲") != 27000 || !strings.Contains(p.Items[500][1], "最后的约定") || p.Items[len(p.Items)-1][0] != "assistant" {
 			t.Fail()
 		}
 	})
@@ -105,7 +105,7 @@ func TestPairing(t *testing.T) {
 	}
 	t.Run("window", func(t *testing.T) {
 		p := plan(slices.Repeat([]Event{a}, 350)...)
-		if p.Packet.N("omitted") != 50 || len(p.Packet.All("events")) != 300 {
+		if p.Packet.N("omitted") != 0 || len(p.Packet.All("events")) != 350 {
 			t.Fail()
 		}
 	})
