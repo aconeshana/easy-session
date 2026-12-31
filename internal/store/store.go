@@ -118,28 +118,50 @@ func Change(env *Env, r M, action string) M {
 	tx, e := d.Begin()
 	Must(e)
 	defer tx.Rollback()
+	out := change(tx, r, action)
+	Must(tx.Commit())
+	return out
+}
+
+// Batch changes only local collection tags. A stale row rolls back the whole selection.
+func Batch(env *Env, rows []M, action string) {
+	Require(len(rows) > 0 && Has(action, "trash", "dismiss"), "批量操作不可用")
+	d := collection(env)
+	defer d.Close()
+	tx, err := d.Begin()
+	Must(err)
+	defer tx.Rollback()
+	for _, r := range rows {
+		env.Check()
+		change(tx, M{}.Merge(r), action)
+	}
+	Must(tx.Commit())
+}
+
+func change(tx *sql.Tx, r M, action string) M {
 	k := r.S("uid")
 	b := "active"
 	s, v := 0, 0
-	e = tx.QueryRow("select bucket,star,rev from items where uid=?", k).Scan(&b, &s, &v)
+	e := tx.QueryRow("select bucket,star,rev from items where uid=?", k).Scan(&b, &s, &v)
 	if e != sql.ErrNoRows {
 		Must(e)
 	}
 	Require(v == r.N("rev"), "状态已更改，请刷新")
 	switch {
+	case action == "syncClaude" && b == "trash" && r.B("moveClaude"):
 	case action == "star":
 		s = 1 - s
-	case action == "archive" && b == "active":
-		b = "archive"
 	case action == "restore" && b != "active":
 		b = "active"
-	case action == "trash" && b != "trash":
+	case action == "dismiss" && b == "trash":
+		b = "dismissed"
+		s = 0
+	case action == "trash" && Has(b, "active", "archive"):
 		b = "trash"
 	default:
 		panic(Fault("操作不可用"))
 	}
 	_, e = tx.Exec("insert or replace into items values(?,?,?,?)", k, b, s, v+1)
 	Must(e)
-	Must(tx.Commit())
 	return r.Merge(M{"bucket": b, "star": s, "rev": v + 1})
 }

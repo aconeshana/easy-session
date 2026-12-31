@@ -83,7 +83,7 @@ func TestReuseWindow(t *testing.T) {
 	r := run(t, e, q)
 	b, err := os.ReadFile(r.S("path"))
 	Must(err)
-	if r.N("nativePairs") != 1 || r.S("checkpointMode") != "REUSE" || strings.Contains(string(b), "early") || strings.Count(string(b), "carry only once") != 1 || !strings.Contains(string(b), "last") {
+	if r.N("nativePairs") != 1 || r.S("checkpointMode") != "REUSE" || !strings.Contains(string(b), "early") || !strings.Contains(string(b), "compact_boundary") || strings.Count(string(b), "carry only once") != 1 || !strings.Contains(string(b), "last") {
 		t.Fatal("tail not closed")
 	}
 	q.Merge(M{"target": "agy", "op": "window", "exclude": []int{0}, "sourceHash": Digest(file)})
@@ -126,10 +126,7 @@ func TestOptionalSummaryRouting(t *testing.T) {
 	}
 	q["target"] = "Claude"
 	q["draft"] = "NOTE_OVERRIDE"
-	r = run(t, e, q)
-	body, err := os.ReadFile(r.S("path"))
-	Must(err)
-	if !strings.Contains(string(body), "NOTE_OVERRIDE") || !strings.Contains(string(body), "SEA81") {
-		t.Fatal("supplement must retain original")
-	}
+	run(t, e, q, true)
+	q["op"] = "checkpointRecap"
+	run(t, e, q, true)
 }

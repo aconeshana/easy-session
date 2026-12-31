@@ -22,3 +22,7 @@
 运行 `go test ./internal/transport -run "TestMigrationGuards|TestLongHandoffExchanges" -v` 可离线检查四种来源适配器到五个目标入口的同源限制和源哈希校验。Codex 桌面端与 CLI 共用来源适配器。长会话用例从 agy 向 Antigravity App 转交 145 轮合成记录，检查 435 次调用在跨轮复用 ID、结果乱序时的归档关联。测试不启动原生应用，也不验证模型续聊。
 
 提交前检查 `git diff --cached --check` 和 `git diff --cached --stat`。仅逐项添加已审核文件。新文件受白名单约束。不要上传真实转录、收据、截图、日志、令牌或个人路径。需要真实客户端时先取得授权，仅在独立合成目录中操作，分别记录项目树、目标 ID、源哈希和文件变化。不要擅自调用模型或变更账户配置。
+
+### 本机界面验收
+
+先跑 Go 测试与 smoke.sh，只在需要交互验收时运行一次 `bash qa.sh --run`。沿用同一个专用测试 App（EasyBatchFixture25，名称中的 25 固定不变），不要按版本另建应用身份。每次运行都在用户 Library 的 Application Support/EasySession-QA/runs 下生成新合成目录，build.txt 记录版本、提交与构建文件哈希。只准备数据可用 `bash qa.sh --prepare`。如已有本机 QA 安装位置，fixture-root 文件可指定其父目录。更新签名后若系统再次要求授权，按实际提示确认。不要用测试应用操作真实会话、调用模型或打开外部客户端。

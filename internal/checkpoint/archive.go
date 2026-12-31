@@ -196,3 +196,16 @@ func Export(e *Env, folder string, row M, p *Plan, w Window, draft, origin strin
 	}
 	return M{"manifest": folder + "/manifest.json", "checkpointMode": w.Mode, "checkpointOrigin": origin, "bootstrapBytes": len(JSON(start)), "indexedOnly": start.B("indexed_only"), "statePartial": start.B("state_partial"), "historyCount": len(p.Source.Events), "sourceHash": p.SourceHash, "indexHint": hint}
 }
+
+// NativeArchive never creates a prompt or a handoff. Opaque fields stay solely
+// in the immutable source, referenced by digest and line rather than copied.
+func NativeArchive(e *Env, folder string, row M, p *Plan, w Window) M {
+	a := archive{dir: folder}
+	for _, sub := range []string{"history", "payloads"} {
+		Must(os.Mkdir(folder+"/"+sub, 0700))
+	}
+	a.history(e, p.Source, w)
+	count := len(p.Source.Events)
+	a.write("manifest.json", M{"schema": "native/1", "source": row.S("src"), "source_file": row.S("path"), "source_hash": p.SourceHash, "history_count": count, "history": "history/%07d.json", "compact": w.State, "boundary": w.Boundary, "unpaired": w.Unpaired, "gaps": len(w.Gaps), "replay": false})
+	return M{"manifest": folder + "/manifest.json", "sourceHash": p.SourceHash, "checkpointMode": w.Mode, "historyCount": count, "nativeConversion": true, "sourceCheckpoint": w.State, "unpaired": w.Unpaired, "gaps": len(w.Gaps)}
+}

@@ -26,6 +26,8 @@ func Handle(e *Env, q M) (result any) {
 	e.Check()
 	row := q.Obj("row")
 	switch q.S("op") {
+	case "projectSearch":
+		return projectSearch(e, q)
 	case "history":
 		return history(e, row, q)
 	case "listPreview":
@@ -39,7 +41,15 @@ func Handle(e *Env, q M) (result any) {
 		}
 		return preview
 	case "library":
-		return catalog.Library(e)
+		lib := catalog.Library(e)
+		if q.B("nativeIndex") {
+			migration.MarkNative(e, lib)
+		}
+		return lib
+	case "deleteCodexArchive":
+		return migration.DeleteCodexArchive(e, q)
+	case "codexOrganize":
+		return migration.NativeOrganize(e, q)
 	case "logs":
 		return store.Logs(e)
 	case "list":
@@ -63,6 +73,10 @@ func Handle(e *Env, q M) (result any) {
 		return migration.Review(e, q)
 	case "create":
 		return migration.Create(e, q)
+	case "batchOrganize":
+		return migration.BatchOrganize(e, q)
+	case "checkArchive":
+		return migration.CheckArchive(e, q.S("id"))
 	case "organize":
 		return migration.Organize(e, q)
 	case "sourcePreview":

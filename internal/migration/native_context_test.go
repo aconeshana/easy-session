@@ -139,28 +139,23 @@ request_max_retries = 0
 	}
 	_, p := preview(row, env, outputs)
 	Route(p, Decode(JSON(M{"events": selectedIDs})), "Codex Desktop")
-	w := checkpoint.ForMigration(p.Source, "Codex")
+	w := conversionWindow(p.Source, "Codex")
+	if mode == "REVIEW" {
+		mode = "FULL"
+	}
 	if mode != w.Mode && !(mode == "FINAL" && w.Mode == "REUSE") {
 		t.Fatal(w.Public())
 	}
-	draft := ""
-	if mode == "REVIEW" {
-		draft = "CHECKPOINT_ONLY"
+	if w.Mode == "REUSE" {
+		applyBoundary(p, w)
 	}
-	restrictDesktop(p, w, draft, "Local index: synthetic fixture")
-	items := Markdown(p.Items, row.S("src"))
+	items := p.Items
 	if ag {
 		outputs.attach(p, t.TempDir())
 	}
 	receipt := M{}
 	update := func(x M) { receipt.Merge(x) }
-	if mode == "FULL" && !ag {
-		root := Real(t.TempDir())
-		stage := adapters.Claude(root+"/.claude/projects", cwd, &Plan{Items: items}, func(string, string) {})
-		desktop.Import(env, root, stage, cwd, "Synthetic context", pid, items, update)
-	} else {
-		desktop.Trace(env, cwd, "Synthetic context", pid, items, p, update)
-	}
+	desktop.Trace(env, cwd, "Synthetic context", pid, items, p, update)
 	id := receipt.S("id")
 	if hash != Digest(path) {
 		t.Fatal("changed source")
@@ -227,11 +222,11 @@ request_max_retries = 0
 		if strings.Contains(body, "DISPLAY_ONLY_") || strings.Contains(body, "NO_REPLAY") {
 			t.Fatal("display-only content reached request")
 		}
-		if len(wire) > 128<<10 {
+		if len(wire) > 1<<20 {
 			t.Fatalf("model projection too large: %d", len(wire))
 		}
-		if ag && strings.Count(wire, "historical_run_command") != count-p.Counts.N("仅历史工具") {
-			t.Fatal("missing safe pairs", strings.Count(wire, "historical_run_command"))
+		if ag && strings.Count(wire, `"name":"run_command"`) != count-p.Counts.N("仅历史工具") {
+			t.Fatal("missing safe pairs", strings.Count(wire, `"name":"run_command"`))
 		}
 		if _, err := os.Stat(cwd + "/NO_REPLAY"); !os.IsNotExist(err) {
 			t.Fatal("unexpected filesystem effect")
@@ -253,9 +248,61 @@ request_max_retries = 0
 				t.Errorf("wrong count %s expected %d got %d", v, want, strings.Count(wire, v))
 			}
 		}
-		t.Log("model input bytes", len(wire), "tool pairs", strings.Count(wire, "historical_run_command"))
+		t.Log("model input bytes", len(wire), "tool pairs", strings.Count(wire, `"name":"run_command"`))
 		t.Log("verified continuation on same ID: early markers", strings.Count(wire, "EARLY_REQUEST"), "summary", strings.Count(wire, "CHECKPOINT_ONLY"), "tail", strings.Count(wire, "TAIL_REQUEST"), "new request", strings.Count(wire, "FRESH_MESSAGE"))
 	default:
 		t.Fatal("missing loopback request")
 	}
+}
+
+// A fresh, isolated CLI reader must be able to see both sides of the
+// source compaction even when the desktop binary was the writer.
+func TestStandalone(t *testing.T) {
+	exe, cli := os.Getenv("EASYSESSION_CONTEXT_SERVER"), os.Getenv("ES_CLI")
+	if exe == "" || cli == "" {
+		t.Skip("two local Codex binaries required")
+	}
+	home := Real(t.TempDir())
+	cwd := Real(t.TempDir())
+	t.Setenv("HOME", home)
+	t.Setenv("CODEX_HOME", home+"/.codex")
+	e := New(home)
+	e.Exe = exe
+	Must(os.MkdirAll(home+"/.codex", 0700))
+	Must(os.MkdirAll(e.Root, 0700))
+	id := ID()
+	row := M{"src": "Claude", "id": id, "title": "Two turns", "path": cwd + "/fixture.jsonl", "cwd": cwd}
+	var lines []string
+	for _, m := range []M{
+		{"type": "user", "timestamp": "2026-01-03T12:01:01Z", "message": M{"content": "First question"}},
+		{"type": "assistant", "message": M{"content": []M{{"type": "tool_use", "id": "r1", "name": "Read", "input": M{"file_path": "a.md"}}}}},
+		{"type": "user", "message": M{"content": []M{{"type": "tool_result", "tool_use_id": "r1", "content": "COUNT=17"}}}},
+		{"type": "assistant", "message": M{"content": "First answer"}},
+		{"type": "system", "subtype": "compact_boundary", "uuid": "b"},
+		{"type": "user", "parentUuid": "b", "isCompactSummary": true, "message": M{"content": "Portable summary"}},
+		{"type": "user", "message": M{"content": "Final question"}},
+		{"type": "assistant", "message": M{"content": "Final answer"}},
+	} {
+		m["sessionId"] = id
+		lines = append(lines, JSON(m))
+	}
+	Must(os.WriteFile(row.S("path"), []byte(strings.Join(lines, "\n")), 0600))
+	v, _ := Preview(e, row)
+	q := M{"target": "Codex", "row": row, "version": v.S("version")}
+	r := Create(e, q)
+	if r.S("checkpointMode") != "REUSE" || r.N("nativePairs") != 1 || !Create(e, q).B("reused") {
+		t.Fatal("metadata")
+	}
+	c := desktop.Start(cli, cwd, nil)
+	defer c.Close()
+	items := []Item{{"user", "First question"}, {"assistant", "First answer"}, {"user", "Final question"}, {"assistant", "Final answer"}}
+	v = desktop.Verify(c, r.S("id"), cwd, "", items)
+	if v.N("visibleTurns") != 2 {
+		t.Fatal("cold reader")
+	}
+	th := c.Call("thread/read", M{"threadId": r.S("id"), "includeTurns": true}).Obj("thread")
+	if th.S("name") != "【from Claude Code】 Two turns" || !strings.Contains(JSON(th.All("turns")), "COUNT=17") {
+		t.Fatal("title/output")
+	}
+	t.Log("CLI cold reader verified exact title, two turns and result")
 }

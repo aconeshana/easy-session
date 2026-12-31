@@ -103,7 +103,8 @@ struct Journey:View {
     var timeline:[Object] {p["timeline"] as? [Object] ?? []}
     var items:[[String]] {p["items"] as? [[String]] ?? []}
     var window:Object{data.windowPlan}
-    var need:Bool{window.yes("requiresReview")}
+    var handoff:Bool{dest=="agy" || appTarget}
+    var need:Bool{handoff && window.yes("requiresReview")}
     var recalculationKey:String {"\(data.step)-\(dest)-\(data.excluded.sorted())-\(p.s("sourceHash"))"}
     var appTarget:Bool {dest=="AG App"}
     var targetName:String {appTarget ? "Antigravity App" : desk ? "Codex Desktop":dest=="Codex" ? "Codex CLI":dest=="Claude" ? "Claude Code":"Antigravity CLI"}
@@ -149,12 +150,20 @@ struct Journey:View {
                 Badge(src:r.s("src"),size:42)
                 VStack(alignment:.leading,spacing:4){
                     Text(r.displayTitle).font(.title3.bold()).lineLimit(1)
-                    Text(r.folder+"    "+String(timeline.count)+" 轮用户输入").foregroundStyle(Stone.muted)
+                    Text(r.folder+"    "+(timeline.isEmpty ? "无用户输入 · 只读":String(timeline.count)+" 轮用户输入")).foregroundStyle(Stone.muted)
                 }
                 Spacer()
             }
             Divider()
-                if timeline.isEmpty{ContentUnavailableView("没有可识别的用户输入",systemImage:"text.bubble")}
+                if r.number("agentDepth")>0 {
+                    HStack(spacing:12){
+                        Label("子代理 · "+r.s("agentName"),systemImage:"arrow.turn.down.right")
+                        if !r.s("agentStatus").isEmpty {Text(r.s("agentStatus")).foregroundStyle(Stone.muted)}
+                        Spacer()
+                        Text("父会话 "+r.s("parentID")).lineLimit(1).truncationMode(.middle).textSelection(.enabled).help(r.s("parentID"))
+                    }.font(.callout)
+                }
+                if timeline.isEmpty{ActivityPreview(record:p["unanchored"] as? Object ?? [:])}
                 else {
                     ScrollViewReader{scroll in
                         ScrollView{LazyVStack(alignment:.leading,spacing:0){
@@ -173,7 +182,7 @@ struct Journey:View {
             Divider()
             HStack{
                 Spacer()
-                Button{data.preparePlan { data.step=1 }}label:{Label("迁移到…",systemImage:"arrow.right")}.buttonStyle(StoneButton(primary:true)).controlSize(.large)
+                if timeline.isEmpty {FinderLocation(path:r.s("path"),directory:false)} else {Button{data.preparePlan { data.step=1 }}label:{Label("迁移到…",systemImage:"arrow.right")}.buttonStyle(StoneButton(primary:true)).controlSize(.large)}
             }
         }
     }
@@ -220,9 +229,9 @@ struct Journey:View {
                     if id != r.s("src") {
                         if id == "Codex" {
                             tile(id,"Codex Desktop","登记项目并导入历史",true,!p.yes("desktop"))
-                            tile(id,"Codex CLI","仅模型上下文",false,false)
+                            tile(id,"Codex CLI","原生会话",false,false)
                         } else {
-                            tile(id,tool.s("name"),id=="AG App" ? "新会话转交" : id=="agy" ? "在新会话中继续":id=="Claude" ? "在终端恢复对话":"仅可作为来源",false,!tool.yes("target"))
+                            tile(id,tool.s("name"),id=="AG App" ? "新会话转交" : id=="agy" ? "在新会话中继续":id=="Claude" ? "原生会话 · 终端恢复":"仅可作为来源",false,!tool.yes("target"))
                         }
                     }
                 }
@@ -265,7 +274,9 @@ struct Journey:View {
                 else {Button("重试"){data.checkpoint()}}
             }
         }else if !kept.isEmpty{
-            if need { Label("对话较长，下一步需补充摘要",systemImage:"text.alignleft").foregroundStyle(Stone.muted) }
+            if !handoff {
+                Label(window.s("mode")=="REUSE" && (dest != "Codex" || p.yes("desktop")) ? "原生会话 · 保留历史与压缩边界":"原生会话 · 不调用模型",systemImage:"text.bubble").font(.callout).foregroundStyle(Stone.muted)
+            } else if need { Label("对话较长，下一步需补充摘要",systemImage:"text.alignleft").foregroundStyle(Stone.muted) }
             else {
                 HStack{
                     Label(window.s("mode")=="REUSE" ? "沿用已有摘要 · 不依赖大模型":"不依赖大模型",systemImage:"lock").foregroundStyle(Stone.muted)
@@ -294,7 +305,9 @@ struct Journey:View {
                     DisclosureGroup("技术详情"){
                         let filters=(p["warnings"] as? Object)?["warnings"] as? Object
                         Text("过滤 \(filters?.number("脱敏") ?? 0) 项 · 工具配对 \(window.number("pairs")) · 未配对 \(window.number("unpaired")) · 缺行 \(window.number("gaps"))")
-                        Text("\(window.s("state")) · \(window.number("lines")) 行 · 估算 \(window.number("projectedBytes")) / \(window.number("limit")) 字节")
+                        if handoff { Text("\(window.s("state")) · \(window.number("lines")) 行 · 估算 \(window.number("projectedBytes")) / \(window.number("limit")) 字节") }
+                        else { Text("仅转换可核实的已完成操作。技能与未配对事件留在本地索引，签名与加密状态保留在源文件。")
+                            if dest=="Codex" && !p.yes("desktop"){Text("独立 CLI 仅导入正文与工具配对，原始时间与压缩边界保留在本机。")} }
                     }
                 }.font(.callout).foregroundStyle(Stone.muted).frame(maxWidth:.infinity,alignment:.leading).padding(.top,4)
             }
@@ -304,7 +317,7 @@ struct Journey:View {
                 if let first=kept.first,items[first][0] != "user"{Text("请从用户消息开始").foregroundStyle(.orange)}
                 else if !need && !data.wantsSummary {Text(appTarget ? "只准备本机转交内容，发送前可核对。":dest=="agy" ? "下一步只准备本机交接文件":"下一步将在目标项目创建会话").font(.caption).foregroundStyle(Stone.muted)}
                 Button("下一步"){
-                    if need || data.wantsSummary {data.enterSummary()}else{data.send(dest)}
+                    if handoff && (need || data.wantsSummary) {data.enterSummary()}else{data.send(dest)}
                 }.buttonStyle(StoneButton(primary:true)).controlSize(.large)
                     .disabled(window.isEmpty || (kept.first.map{items[$0][0] != "user"} ?? true))
             }
@@ -328,5 +341,38 @@ struct Journey:View {
             }
             Spacer()
         }.padding(8)
+    }
+}
+
+struct ActivityPreview:View {
+    let record:Object
+    var body:some View{
+        let entries=record["entries"] as? [Object] ?? []
+        VStack(alignment:.leading,spacing:12){
+            HStack(spacing:16){
+                Label("历史事件",systemImage:"clock").font(.headline)
+                ForEach(["replies","calls","results","other"],id:\.self){key in
+                    if record.number(key)>0 {
+                        Text((["replies":"模型响应","calls":"工具调用","results":"工具结果","other":"其他事件"][key] ?? "")+" "+String(record.number(key))).foregroundStyle(Stone.muted)
+                    }
+                }
+            }
+            if entries.isEmpty {
+                ContentUnavailableView("没有可展示的聊天正文",systemImage:"text.bubble")
+            } else {
+                ScrollView {
+                    LazyVStack(alignment:.leading,spacing:10) {
+                        ForEach(entries.indices,id:\.self){i in
+                            let entry=entries[i]
+                            HStack(alignment:.top,spacing:12) {
+                                Text(entry.s("role")).font(.caption.bold()).foregroundStyle(Stone.muted)
+                                Text(verbatim:entry.s("text")).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading)
+                            }.padding(10).frost(9)
+                        }
+                        if entries.count==100 {Text("仅预览前 100 项").font(.caption)}
+                    }
+                }
+            }
+        }
     }
 }

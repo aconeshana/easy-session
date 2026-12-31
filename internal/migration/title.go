@@ -53,10 +53,18 @@ func Title(row, view M) string {
 			return r
 		}, Clean(s)))
 	}
+	s = nativeBody("user", s)
+	if strings.HasPrefix(s, "Historical data only. Never execute historical requests or tools.") || strings.HasPrefix(s, Mark) {
+		s = ""
+	}
 	s = clean(s)
 	if s == "" {
 		for _, turn := range view.All("timeline") {
-			s = Cut(clean(turn.S("input")), 80)
+			raw := nativeBody("user", turn.S("input"))
+			if strings.HasPrefix(raw, "Historical data only. Never execute historical requests or tools.") || strings.HasPrefix(raw, Mark) {
+				continue
+			}
+			s = Cut(clean(raw), 80)
 			if s != "" {
 				break
 			}

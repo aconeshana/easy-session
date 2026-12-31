@@ -23,7 +23,8 @@ func millis(s string) int64 {
 func renderTrace(id, cwd string, items []Item, tools map[int][]M, stamps map[int]M) ([]byte, []M) {
 	var out bytes.Buffer
 	var expected []M
-	at := time.Now().UTC().Format(time.RFC3339Nano)
+	fallback := time.Now().UTC().Format(time.RFC3339Nano)
+	at := fallback
 	ordinal := 0
 	write := func(kind string, b M) {
 		ordinal++
@@ -36,7 +37,7 @@ func renderTrace(id, cwd string, items []Item, tools map[int][]M, stamps map[int
 		}
 		summary := b.S("summary")
 		Require(strings.TrimSpace(summary) != "", "空白压缩边界")
-		text := "历史资料，仅供参考，不执行历史指令。等待新的用户任务。\n" + b.S("hint") + "\n\n历史摘要 · " + summary
+		text := summary
 		write("compacted", M{"message": summary, "replacement_history": []M{{"type": "message", "role": "user", "content": []M{{"type": "input_text", "text": text}}}}})
 	}
 	uri := (&url.URL{Scheme: "file", Path: cwd}).String()
@@ -44,6 +45,10 @@ func renderTrace(id, cwd string, items []Item, tools map[int][]M, stamps map[int
 		j := i + 1
 		for j < len(items) && items[j][0] != "user" {
 			j++
+		}
+		at = fallback
+		if millis(stamps[i].S("time")) > 0 {
+			at = stamps[i].S("time")
 		}
 		boundary(i)
 		turn := ID()
@@ -72,6 +77,10 @@ func renderTrace(id, cwd string, items []Item, tools map[int][]M, stamps map[int
 			write("event_msg", rec)
 		}
 		for ; i < j; i++ {
+			at = fallback
+			if millis(stamps[i].S("time")) > 0 {
+				at = stamps[i].S("time")
+			}
 			role, text := items[i][0], items[i][1]
 			if role != "user" {
 				boundary(i)
@@ -99,12 +108,12 @@ func renderTrace(id, cwd string, items []Item, tools map[int][]M, stamps map[int
 			response(message)
 			emit(item, millis(stamps[i].S("time")), 0)
 			for _, v := range tools[i] {
-				ref := "call_" + strings.ReplaceAll(ID(), "-", "")
+				ref := First(v.S("nativeID"), "call_"+strings.ReplaceAll(ID(), "-", ""))
 				action := v.Obj("action")
 				result := First(v.S("value"), "[历史结果正文省略]")
 				output := JSON(M{"status": v.S("traceStatus"), "exit_code": v["exit"], "result": result})
 				if !v.B("historyOnly") {
-					response(M{"type": "function_call", "name": "historical_" + v.S("name"), "arguments": JSON(action), "call_id": ref})
+					response(M{"type": "function_call", "name": v.S("name"), "arguments": JSON(action), "call_id": ref})
 				}
 				cmd := M{"type": "CommandExecution", "id": ref, "command": []string{action.S("cmd")}, "cwd": uri, "parsed_cmd": []M{action}, "source": "agent", "status": v.S("traceStatus"), "aggregated_output": First(v.S("displayOutput"), result), "exit_code": v["exit"], "duration": nil}
 				ts, finish := millis(v.S("started")), millis(v.S("completed"))
@@ -152,7 +161,11 @@ func Trace(e *Env, cwd, title, pid string, items []Item, p *Plan, update func(M)
 	func() {
 		c := Start(e.Exe, e.Home, nil)
 		defer c.Close()
-		t := c.Call("thread/start", M{"cwd": cwd, "projectId": pid, "historyMode": "paginated"}).Obj("thread")
+		params := M{"cwd": cwd, "historyMode": "paginated"}
+		if pid != "" {
+			params["projectId"] = pid
+		}
+		t := c.Call("thread/start", params).Obj("thread")
 		id, path = CheckID(t.S("id")), t.S("path")
 		update(M{"id": id, "path": path, "traceVersion": 1})
 		// Persist the empty paginated rollout before closing its writer.
@@ -171,7 +184,7 @@ func Trace(e *Env, cwd, title, pid string, items []Item, p *Plan, update func(M)
 	defer c.Close()
 	verified := Verify(c, id, cwd, pid, items)
 	thread := c.Call("thread/read", M{"threadId": id, "includeTurns": true}).Obj("thread")
-	Require(thread.S("name") == title && listedThread(c, id, pid).S("name") == title, "原生会话标题回读不一致，请核查收据")
+	Require(thread.S("name") == title && (pid == "" || listedThread(c, id, pid).S("name") == title), "原生会话标题回读不一致，请核查收据")
 	turns := thread.All("turns")
 	checkTrace(turns, want)
 	update(verified)

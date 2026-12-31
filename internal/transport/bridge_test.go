@@ -105,7 +105,7 @@ func source(e *Env, src string) M {
 	p := e.Home + "/sample.jsonl"
 	content := `{"type":"USER_INPUT","content":"<USER_REQUEST>SEA81</USER_REQUEST>HIDDEN"}
 {"type":"PLANNER_RESPONSE","content":"ok","thinking":"HIDDEN","tool_calls":[{"id":"a","name":"read_file","args":{"path":"old.txt"}}]}
-{"type":"TOOL_RESULT","tool_call_id":"a","content":"COUNT=39"}`
+{"type":"TOOL_RESULT","status":"DONE","tool_call_id":"a","content":"COUNT=39"}`
 	if src == "Codex" {
 		content = `{"type":"response_item","payload":{"type":"message","role":"developer","content":"HIDDEN"}}
 {"type":"response_item","payload":{"type":"message","role":"user","content":"SEA81"}}
@@ -220,14 +220,14 @@ func TestManagement(t *testing.T) {
 	load := func() M { return run(t, e, M{"op": "library"}).All("rows")[0] }
 	original := load()
 	r := original
-	for _, a := range []string{"restore", "delete", "nativeArchive", "trash"} {
+	for _, a := range []string{"restore", "archive", "delete", "nativeArchive", "trash"} {
 		confirm := r.S("uid")
 		if a == "trash" {
 			confirm = "wrong"
 		}
 		run(t, e, M{"op": "organize", "row": r, "action": a, "confirm": confirm}, true)
 	}
-	for _, a := range []string{"star", "archive", "restore", "trash", "restore"} {
+	for _, a := range []string{"star", "trash", "restore"} {
 		r = run(t, e, M{"op": "organize", "row": r, "action": a, "confirm": r["uid"]})
 		if JSON(load()) != JSON(r) {
 			t.Fatal(a)

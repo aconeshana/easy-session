@@ -36,6 +36,10 @@ func Claude(root, cwd string, p *Plan, record Record) string {
 	path := dir + "/" + sid + ".jsonl"
 	var parent any
 	var data strings.Builder
+	stamps, _ := p.Packet["traceTimes"].(map[int]M)
+	fallback := time.Now().UTC().Format(time.RFC3339Nano)
+	stamp := fallback
+	compact := false
 	emit := func(role string, body any) {
 		uid := ID()
 		m := M{"role": role, "content": body}
@@ -47,16 +51,42 @@ func Claude(root, cwd string, p *Plan, record Record) string {
 			}
 			m.Merge(M{"id": "msg_" + strings.ReplaceAll(ID(), "-", ""), "type": "message", "model": "session-relay", "stop_reason": stop, "stop_sequence": nil, "usage": M{"input_tokens": 0, "output_tokens": 0}})
 		}
-		data.WriteString(JSON(M{"parentUuid": parent, "isSidechain": false, "userType": "external", "cwd": cwd, "sessionId": sid, "version": "2.1.311", "type": role, "message": m, "uuid": uid, "timestamp": time.Now().UTC().Format(time.RFC3339Nano)}) + "\n")
+		row := M{"parentUuid": parent, "isSidechain": false, "userType": "external", "cwd": cwd, "sessionId": sid, "version": "2.1.311", "type": role, "message": m, "uuid": uid, "timestamp": stamp}
+		if compact {
+			row["isCompactSummary"] = true
+			compact = false
+		}
+		data.WriteString(JSON(row) + "\n")
 		parent = uid
 	}
-	for i, item := range p.Items {
+	for i := 0; i <= len(p.Items); i++ {
+		stamp = First(stamps[i].S("time"), fallback)
+		if b := stamps[i].Obj("compactBefore"); b != nil {
+			boundary := ID()
+			data.WriteString(JSON(M{"type": "system", "subtype": "compact_boundary", "uuid": boundary, "parentUuid": parent, "sessionId": sid, "cwd": cwd, "timestamp": stamp, "isSidechain": false, "content": "Conversation compacted"}) + "\n")
+			parent = boundary
+			compact = true
+			emit("user", b.S("summary"))
+		}
+		if i == len(p.Items) {
+			break
+		}
+		item := p.Items[i]
 		emit(item[0], item[1])
 		if len(p.Special[i]) > 0 {
+			if ts := p.Special[i][0].S("started"); ts != "" {
+				stamp = ts
+			}
 			a, b := pairs(p.Special[i], true)
 			emit("assistant", a)
+			if ts := p.Special[i][len(b)-1].S("completed"); ts != "" {
+				stamp = ts
+			}
 			emit("user", b)
 		}
+	}
+	if name := p.Packet.S("title"); name != "" {
+		data.WriteString(JSON(M{"type": "custom-title", "sessionId": sid, "customTitle": name}) + "\n")
 	}
 	record(sid, path)
 	WriteNew(path, []byte(data.String()), 0600)
@@ -64,14 +94,31 @@ func Claude(root, cwd string, p *Plan, record Record) string {
 }
 func pairs(events []M, claude bool) (a, b []M) {
 	for _, v := range events {
-		ref := "call_" + strings.ReplaceAll(ID(), "-", "")
-		args := M{"file_path": v.S("file")}
+		ref := First(v.S("nativeID"), "call_"+strings.ReplaceAll(ID(), "-", ""))
+		args := M{}.Merge(v.Obj("args"))
+		if file := v.S("file"); file != "" {
+			args["file_path"] = file
+		}
+		name := v.S("name")
+		value := First(v.S("displayOutput"), v.S("value"))
 		if claude {
-			a = append(a, M{"type": "tool_use", "name": "Read", "id": ref, "input": args})
-			b = append(b, M{"type": "tool_result", "tool_use_id": ref, "content": v.S("value"), "is_error": false})
+			switch strings.ToLower(name) {
+			case "view_file", "read_file", "read":
+				name = "Read"
+			case "grep_search", "grep":
+				name = "Grep"
+			case "find_by_name", "glob":
+				name = "Glob"
+			case "run_command", "shell_command", "exec_command", "bash", "shell":
+				name = "Bash"
+			}
+		}
+		if claude {
+			a = append(a, M{"type": "tool_use", "name": name, "id": ref, "input": args})
+			b = append(b, M{"type": "tool_result", "tool_use_id": ref, "content": value, "is_error": v.S("traceStatus") == "failed"})
 		} else {
-			a = append(a, M{"type": "function_call", "name": "historical_read", "arguments": JSON(args), "call_id": ref})
-			b = append(b, M{"type": "function_call_output", "call_id": ref, "output": v.S("value")})
+			a = append(a, M{"type": "function_call", "name": name, "arguments": JSON(args), "call_id": ref})
+			b = append(b, M{"type": "function_call_output", "call_id": ref, "output": value})
 		}
 	}
 	return

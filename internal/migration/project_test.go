@@ -47,7 +47,7 @@ func TestMarkdown(t *testing.T) {
 	s := "## 标题\n\n- a\n> 数据\n\n| x | y |\n|---|---|\n| 示例 | 45 |\n```go\nvar s=\"café\"\n```"
 	in := []Item{{"user", Mark + Legacy(M{"user": s})}, {"assistant", Mark + Legacy(M{"assistant": s})}}
 	m := Markdown(in, "Codex")
-	if m[1][1] != s || strings.SplitN(m[0][1], "\n\n", 2)[1] != s {
+	if m[1][1] != s || m[0][1] != s {
 		t.Fatal(m)
 	}
 }
@@ -60,7 +60,9 @@ func TestPairing(t *testing.T) {
 		return Event{Kind: "result", Line: 3, Ref: id, Metric: fmt.Sprintf("COUNT=%d", n)}
 	}
 	plan := func(rest ...Event) *Plan {
-		return Project(e, Doc{Events: append([]Event{{Kind: "user", Text: "test", Line: 1}}, rest...)}, e.Home)
+		p := Project(e, Doc{Events: append([]Event{{Kind: "user", Text: "test", Line: 1}}, rest...)}, e.Home)
+		preparePairs(M{}, p.Source, p, nil)
+		return p
 	}
 	t.Run("parallel", func(t *testing.T) {
 		p := plan(call("a"), call("b"), result("b", 12), result("a", 44))
@@ -94,7 +96,7 @@ func TestPairing(t *testing.T) {
 		t.Run(dst, func(t *testing.T) {
 			p := plan(a, b)
 			Route(p, Decode(`{"events":[1]}`), dst)
-			if Has(dst, "agy", "Codex Desktop") {
+			if dst == "agy" {
 				if len(p.Special) > 0 || p.Items[1][0] != "assistant" || !strings.Contains(p.Items[1][1], "COUNT=39") {
 					t.Fatal(p)
 				}

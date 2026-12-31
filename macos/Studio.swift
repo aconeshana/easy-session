@@ -80,6 +80,12 @@ struct MigrationButton: View {
     }
 }
 
+private func moreMenu<Content:View>(_ help:String, @ViewBuilder content:()->Content)->some View {
+    Menu(content:content) { Image(systemName:"ellipsis.circle") }
+        .menuIndicator(.hidden).menuStyle(.borderlessButton).fixedSize()
+        .accessibilityLabel(Text(help)).help(help)
+}
+
 struct HarnessTile:View {
     let tool:Object
     let rows:[Object]
@@ -87,7 +93,7 @@ struct HarnessTile:View {
     var body:some View {
         let src=tool.s("src")
         let color=tone(src)
-        let active=rows.filter{$0.s("src")==src && $0.s("bucket")=="active" && !$0.yes("native")}
+        let active=HarnessCounts(rows,src).roots
         let days=(0...6).reversed().map{i in active.filter{Calendar.current.isDate($0.date,inSameDayAs:Calendar.current.date(byAdding:.day,value:-i,to:Date())!)}.count}
         return VStack(alignment:.leading,spacing:11){
             HStack(spacing:8){
@@ -114,47 +120,91 @@ struct HarnessTile:View {
         }.padding(15).frost(13,hover:hover).onHover{hover=$0}
     }
 }
+struct OrcaBadge:View {
+    let row:Object
+    var body:some View {
+        let direct=row.yes("orca")
+        if direct || row.yes("orcaWorkspace") {
+            Text(direct ? "ORCA":"ORCA 工作区")
+                .font(.caption2.weight(.semibold)).fixedSize()
+                .foregroundStyle(direct ? Stone.ink:Stone.muted)
+                .padding(.horizontal,5).padding(.vertical,1)
+                .background(Stone.ink.opacity(direct ? 0.10:0.055),in:RoundedRectangle(cornerRadius:4))
+                .help(direct ? "ORCA 记录与原生会话 ID 一致":"已核对 ORCA 工作区，未确认会话由 ORCA 发起")
+        }
+    }
+}
+
 struct Entry:View {
+    let selecting:Bool
+    let selection:Set<String>
+    let toggle:()->Void
+    var checked:Bool {selection.contains(r.s("uid"))}
     @ObservedObject var data:Store
     let r:Object
     @State private var hover=false
     @State private var loaded: ListPreview?
     @State private var showingInput = false
+    var match:String?=nil
     private var source: PreviewSource { PreviewSource(r) }
     private var preview: ListPreview? { loaded?.source == source ? loaded : nil }
+    var canMigrate:Bool {if let preview{return preview.turns>0};return r.number("agentDepth")==0}
     var src:String {r.s("src")}
     var body:some View {
         HStack(spacing:12){
-            Button{data.select(r, initial:preview)}label:{
+            Button{
+                if selecting {
+                    toggle()
+                } else {data.select(r, initial:preview)}
+            }label:{
                 HStack(spacing:12){
+                    if selecting {
+                        SelectionDot(checked:checked)
+                    }
                     Badge(src:src)
                     VStack(alignment:.leading,spacing:5){
                         Text(r.displayTitle).lineLimit(1).font(.system(size:14,weight:.medium))
-                        if let preview, !preview.subtitle.isEmpty {
+                        if let match {Text(verbatim:match).font(.callout).foregroundStyle(Stone.muted).lineLimit(1).help(match)} else if let preview, !preview.subtitle.isEmpty {
                             Text(verbatim: preview.subtitle)
                                 .font(.callout).foregroundStyle(Stone.muted).lineLimit(1)
                                 .help(String(preview.full.prefix(1000)))
                         }
                         HStack(spacing:6){
                             if let preview {
-                                Text("\(preview.turns) 轮").monospacedDigit().fixedSize()
+                                Text(preview.turns==0 ? "无用户输入 · 只读":"\(preview.turns) 轮").monospacedDigit().fixedSize()
                                     .padding(.horizontal, 6).padding(.vertical, 1)
                                     .background(Stone.ink.opacity(0.1),in:RoundedRectangle(cornerRadius:5))
                             }
                             if r.yes("stale"){Text("摘要已过期").foregroundStyle(.orange)};Text(src).fontWeight(.medium).foregroundStyle(tone(src))
+                            if r.number("agentDepth")>0 {
+                                Label("子代理 · L"+String(r.number("agentDepth")),systemImage:"arrow.turn.down.right").fixedSize().help(r.s("agentName"))
+                                if !r.s("agentStatus").isEmpty {Text(r.s("agentStatus")).lineLimit(1)}
+                            }
+                            OrcaBadge(row:r)
                             Image(systemName:"folder")
                             Text(r.folder).lineLimit(1).truncationMode(.middle).help(r.s("cwd"))
                             if r.yes("native"){Text("Codex 已归档")}
+                            if r.yes("claudeStored"){Text("已移出 Claude Code")}
+                            else if src=="Claude" && r.s("bucket")=="trash"{Text(r.yes("vaultConflict") ? "编号冲突":"仅本地隐藏")}
+                            else if r.yes("indexOnly"){Text("文件不可用")}
+                            else if r.officialArchive && r.s("bucket")=="trash"{Text("本地废纸篓")}
+                            else if r.officialArchive && r.s("bucket")=="dismissed"{Text("本地已清除")}
                         }.font(.caption).foregroundStyle(Stone.muted)
                     }
                     Spacer(minLength:4)
                     Text(r.date.formatted(.relative(presentation:.numeric))).font(.caption).foregroundStyle(Stone.muted)
-                }.contentShape(Rectangle())
+                }.padding(.horizontal,12).frame(height:80).contentShape(Rectangle())
             }.buttonStyle(.plain)
+            .accessibilityAddTraits(selecting && checked ? .isSelected : [])
+            if !selecting {
             Button{data.organize(r,"star")}label:{Image(systemName:r.number("star")==1 ? "star.fill":"star").foregroundStyle(r.number("star")==1 ? Color.orange:Color.secondary)}.buttonStyle(.plain).help("切换收藏")
-            Menu {destinations} label:{Label("迁移",systemImage:"arrow.triangle.swap").foregroundStyle(accent)}.menuStyle(.borderlessButton).fixedSize().padding(.horizontal,9).padding(.vertical,5).frost(8,hover:hover).help("选择目标工具")
-            Menu {actions}label:{Image(systemName:"ellipsis.circle")}.menuIndicator(.hidden).menuStyle(.borderlessButton).fixedSize().help("管理会话")
-        }.padding(.horizontal,12).frame(height:80).background(hover ? accent.opacity(0.07):Color.clear,in:RoundedRectangle(cornerRadius:10)).contentShape(Rectangle()).onHover{hover=$0}.contextMenu{actions}
+            if canMigrate {Menu {destinations} label:{Label("迁移",systemImage:"arrow.triangle.swap").foregroundStyle(accent)}.menuStyle(.borderlessButton).fixedSize().padding(.horizontal,9).padding(.vertical,5).frost(8,hover:hover).help("选择目标工具")}
+            moreMenu("管理会话"){actions}
+                .popover(isPresented:Binding(get:{!data.pending.isEmpty && data.candidate.s("uid")==r.s("uid")},set:{if !$0 && data.candidate.s("uid")==r.s("uid"){data.pending=""}}),attachmentAnchor:.rect(.bounds),arrowEdge:.top){
+                    RowConfirm(data:data)
+                }
+            }
+        }.padding(.trailing,selecting ? 0:12).frame(height:80).background(selecting && checked ? Color.blue.opacity(0.10) : hover ? accent.opacity(0.07):Color.clear,in:RoundedRectangle(cornerRadius:10)).contentShape(Rectangle()).onHover{hover=$0}.contextMenu{if !selecting {actions}}
         .task(id: source, priority: .utility) {
             let current = source
             showingInput = false
@@ -178,20 +228,41 @@ struct Entry:View {
             Button("查看最后一次输入") { showingInput = true }
         }
         Button("查看对话"){data.select(r, initial:preview)}
-        Menu("迁移到"){destinations}
-        if !r.yes("native"){
+        if canMigrate {Menu("迁移到"){destinations}}
+        if !r.yes("native") && !r.yes("claudeStored"){
             Button(src=="AG App" ? "打开 Antigravity（手选会话）":"继续原会话…"){data.resume(r)}
         }
-        Button("在 Finder 中显示转录"){NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath:r.s("path"))])}
+        FinderLocation(path:r.s("path"),directory:false)
+        FinderLocation(path:r.s("cwd"),directory:true)
         Divider()
-        if r.s("bucket")=="active" {
-            Button("本地归档"){data.organize(r,"archive")}
-        } else {Button("恢复到本地会话库"){data.organize(r,"restore")}}
-        if r.s("bucket") != "trash" {Button("移入本地废纸篓…",role:.destructive){data.organize(r,"trash")}}
-        Divider()
-        if r.yes("owned"){
-            Button(r.yes("native") ? "在 Codex 恢复副本…":"在 Codex 归档副本…"){data.organize(r,r.yes("native") ? "nativeRestore":"nativeArchive")}
-        } else {Text(src=="Codex" ? "仅导入副本支持原生归档":"原始记录只读，请在源工具管理")}
+        if r.s("bucket") != "active" {
+            Button(r.yes("claudeStored") ? "还原到 Claude Code":"恢复本地显示"){data.organize(r,"restore")}.disabled(r.yes("vaultConflict"))
+            if src=="Claude" && r.s("bucket")=="trash" && !r.yes("claudeStored") && !r.yes("vaultConflict"){
+                Button("从 Claude Code 移出…"){data.organize(r,"syncClaude")}
+            }
+        } else if r.canArchive {
+            Button("归档"){data.organize(r,"codexArchive")}
+        } else if r.yes("native") && r.yes("codexVisible") {
+            Button("取消归档"){data.organize(r,"codexRestore")}
+        } else {
+            Text(src=="Codex" ? "当前 Codex 列表不可操作":"原生归档只读或不可用")
+        }
+        if r.officialArchive && src=="Codex"{
+            if r.s("bucket") != "active" {Button("取消归档并恢复显示"){data.organize(r,"codexRestore")}}
+            Button("从 Codex 永久删除…",role:.destructive){data.organize(r,"deleteCodexArchive")}
+        }
+        if ["active","archive"].contains(r.s("bucket")) {Button("移入废纸篓",role:.destructive){data.organize(r,"trash")}}
+        if r.codexCopy {
+            if r.s("bucket") != "active" || r.yes("native"){
+                Button("核对 Codex 状态"){data.checkArchive(r)}
+            }
+            if r.yes("pendingSync"){
+                Button("重试同步"){data.organize(r,r.yes("syncRestore") ? "repairRestore":"repairArchive")}
+            } else if r.s("bucket") != "active" && !r.yes("native"){
+                Button("同步到 Codex"){data.organize(r,"repairArchive")}
+
+            }
+        }
     }
 }
 struct Studio:View {
@@ -214,10 +285,12 @@ struct Studio:View {
     func tree(_ t:Object)->some View {
         let src=t.s("src")
         let open=data.expandedSources.contains(src)
-        let paths=data.projects(src)
+        let counts=HarnessCounts(data.rows,src)
+        let paths=counts.groups
+        let sections=counts.sections
         return VStack(alignment:.leading,spacing:2){
             Button{
-                if open && data.section==src{data.expandedSources.remove(src)}
+                if open && data.section==src{resetBatch();data.expandedSources.remove(src)}
                 else{data.go(src)}
             }label:{
                 HStack(spacing:8){
@@ -225,35 +298,159 @@ struct Studio:View {
                     Badge(src:src,size:21)
                     Text(t.s("name")).fontWeight(.medium)
                     Spacer()
-                    Text(String(paths.count)).foregroundStyle(Stone.muted).font(.caption.monospacedDigit())
+                    Text(String(counts.sessions)).foregroundStyle(Stone.muted).font(.caption.monospacedDigit())
+                        .help("\(counts.sessions) 条会话 · \(counts.projects) 个项目")
+                        .accessibilityLabel("\(counts.sessions) 条会话")
                 }.padding(.horizontal,8).frame(height:33).contentShape(Rectangle())
             }.buttonStyle(.plain)
             if open {
-                projectLink(src,"","全部会话",paths.reduce(0){$0+$1.1},false)
-                ForEach(paths.indices,id:\.self){i in
-                    let path=paths[i].0
-                    let name=(path as NSString).lastPathComponent
-                    let duplicate=paths.filter{($0.0 as NSString).lastPathComponent==name}.count>1
-                    projectLink(src,path,name,paths[i].1,duplicate)
+                let keys=paths.map{$0.0}.filter{$0.isScope}
+                if projectSource==src {
+                    HStack{
+                        Button(projectsPicked.count==keys.count ? "取消全选":"全选 \(keys.count)"){
+                            projectsPicked=projectsPicked.count==keys.count ? []:Set(keys)
+                            projectAnchor=nil
+                        }.help("仅当前 Harness 的已归属工作区")
+                        Spacer()
+                        Button("完成"){resetBatch()}.keyboardShortcut(.cancelAction)
+                    }.buttonStyle(.plain).foregroundStyle(Color.blue).padding(.leading,28).padding(.trailing,8).frame(height:29)
+                }else{
+                    HStack(spacing:2){
+                        projectLink(src,"","全部会话",counts.sessions,false)
+                        if data.section==src && !keys.isEmpty && !selecting && projectSource.isEmpty {
+                            Button("选择"){resetBatch();projectSource=src}.buttonStyle(.plain).foregroundStyle(Color.blue)
+                                .help("选择项目").accessibilityLabel("选择项目").padding(.trailing,6)
+                        }
+                    }
+                }
+                ForEach(sections,id:\.key){section in
+                    if projectSource != src || section.root.isScope {
+                        let label=section.root.scopeName
+                        let detail=sections.filter{ $0.root.scopeName==label}.count>1
+                        if section.linked {repositoryLink(src,section,label,detail)}
+                        else {projectLink(src,section.root,label,section.count,detail)}
+                    }
                 }
             }
         }
     }
-    func projectLink(_ src:String,_ key:String,_ label:String,_ count:Int,_ detail:Bool)->some View{
-        let active=data.section==src && data.project==key
-        return Button{data.pick(src,key)}label:{
-            HStack(spacing:8){
-                Image(systemName:key.isEmpty ? "list.bullet":key=="未归属" ? "tray":"folder").foregroundStyle(active ? accent:Color.secondary)
-                VStack(alignment:.leading,spacing:2){
-                    Text(label).lineLimit(1).truncationMode(.middle)
-                    if detail{Text((key as NSString).deletingLastPathComponent).font(.caption2).foregroundStyle(Stone.muted).lineLimit(1).truncationMode(.middle)}
-                }
-                Spacer()
-                Text(String(count)).font(.caption.monospacedDigit()).foregroundStyle(Stone.muted)
-            }.font(.callout).padding(.horizontal,9).padding(.vertical,6).background(active ? accent.opacity(0.15):Color.clear,in:RoundedRectangle(cornerRadius:7)).padding(.leading,22).contentShape(Rectangle())
-        }.buttonStyle(.plain).help(key.isEmpty ? label:key)
+    @ViewBuilder func repositoryLink(_ src:String,_ repo:RepoSection,_ label:String,_ detail:Bool)->some View {
+        let token=src+repo.key
+        let open=data.expandedRepos.contains(token)
+        HStack(spacing:0){
+            Button{
+                if !data.expandedRepos.insert(token).inserted {data.expandedRepos.remove(token)}
+            }label:{Image(systemName:open ? "chevron.down":"chevron.right").font(.caption2).frame(width:18,height:26)}
+                .buttonStyle(.plain).accessibilityLabel((open ? "折叠 ":"展开 ")+label)
+            projectLink(src,repo.key,label,repo.count,detail,parent:repo)
+        }.padding(.leading,13)
+        if open {
+            if projectSource != src {
+                Button{resetBatch();data.pick(src,repo.key)}label:{
+                    HStack{Text("全部项目会话");Spacer();Text(String(repo.count)).monospacedDigit()}
+                    .font(.caption).padding(.horizontal,8).frame(height:25).contentShape(Rectangle())
+                }.buttonStyle(.plain).foregroundStyle(Stone.muted).padding(.leading,45)
+            }
+            ForEach(repo.leaves.indices,id:\.self){i in
+                let path=repo.leaves[i].0
+                let name=path.scopeName
+                let same=repo.leaves.filter{$0.0.scopeName==name}.count>1
+                projectLink(src,path,path==repo.root ? "主工作区":name,repo.leaves[i].1,same,nested:true,orca:repo.orca.contains(path))
+            }
+        }
     }
+    func projectLink(_ src:String,_ key:String,_ label:String,_ count:Int,_ detail:Bool,parent:RepoSection?=nil,nested:Bool=false,orca:Bool=false)->some View{
+        let picking=projectSource==src
+        let members=parent?.paths ?? Set([key])
+        let token=parent?.root ?? key
+        let location=token.scopePath
+        let active=picking ? members.isSubset(of:projectsPicked) : data.section==src && data.project==key
+        let mixed=picking && !active && !members.isDisjoint(with:projectsPicked)
+        return HStack(spacing:4){
+            Button{
+                if picking && parent != nil {
+                    if active {projectsPicked.subtract(members)}else{projectsPicked.formUnion(members)}
+                    projectAnchor=nil
+                }else if picking {
+                    let order=HarnessCounts(data.rows,src).sections.flatMap{$0.leaves}.map{$0.0}.filter{$0.isScope}
+                    toggleSelection(key,order:order,picked:&projectsPicked,anchor:&projectAnchor,range:NSEvent.modifierFlags.contains(.shift))
+                }else{resetBatch();data.pick(src,key)}
+            }label:{
+                HStack(spacing:7){
+                    if mixed {Image(systemName:"minus.circle.fill").foregroundStyle(.blue)} else if picking {SelectionDot(checked:active)} else {Image(systemName:parent != nil ? "folder.badge.gearshape":nested ? "arrow.triangle.branch":key.isEmpty ? "list.bullet":key=="未归属" ? "tray":key=="独立对话" ? "bubble.left":"folder").foregroundStyle(active ? accent:Color.secondary)}
+                    VStack(alignment:.leading,spacing:2){
+                        Text(label).lineLimit(1).truncationMode(.middle)
+                        if detail{Text(token.hasPrefix("native:") ? token.scopeDetail:(location as NSString).deletingLastPathComponent).font(.caption2).foregroundStyle(Stone.muted).lineLimit(1).truncationMode(.middle)}
+                    }
+                    Spacer(minLength:2)
+                    if orca{Text("ORCA").font(.system(size:9,weight:.medium)).foregroundStyle(Stone.muted).fixedSize()}
+                    Text(String(count)).font(.caption.monospacedDigit()).foregroundStyle(Stone.muted).fixedSize()
+                }.font(.callout).padding(.leading,9).padding(.trailing,3).padding(.vertical,6).contentShape(Rectangle())
+            }.buttonStyle(.plain).help(key.isEmpty ? label:token.scopeDetail)
+                .accessibilityAddTraits(active ? .isSelected:[])
+            if token.isScope && projectSource.isEmpty && !selecting {
+                moreMenu("管理项目 · "+(detail ? token.scopeDetail:label)){
+                    if token.hasPrefix("multi:"){
+                        ForEach(data.rows.first(where:{$0.s("src")==src && $0.directory==token})?["nativeRoots"] as? [String] ?? [],id:\.self){path in
+                            Menu(path){FinderLocation(path:path,directory:true)}
+                        }
+                    }else{FinderLocation(path:location,directory:true)}
+                    Divider()
+                    Button(role:.destructive) {
+                        let scope=ProjectScope(source:src,paths:members)
+                        let all=scope.members(data.rows)
+                        guard !all.isEmpty else{return}
+                        review=BatchPlan(trash:true,rows:all,scope:batchScope,projectScope:scope)
+                    } label:{Label("移入废纸篓",systemImage:"trash")}
+                        .disabled(data.busy || review != nil)
+                }
+            }
+        }.padding(.trailing,7).background(active ? accent.opacity(0.15):Color.clear,in:RoundedRectangle(cornerRadius:7)).padding(.leading,parent != nil ? 0:nested ? 42:22)
+    }
+    @State private var expandedAgents=Set<String>()
     @State var pageSize=60
+    @State private var projectSource=""
+    @State private var projectsPicked=Set<String>()
+    @State private var projectAnchor:String?
+    @State private var sessionAnchor:String?
+    @State private var selecting=false
+    @State private var selection=Set<String>()
+    @State private var review:BatchPlan?
+    var batchScope:[String] {[data.section,data.project,data.period,data.query.isEmpty ? "" : "搜索 · "+data.query,data.archiveFilter]}
+    func resetBatch() {
+        projectSource="";projectsPicked=[];projectAnchor=nil;sessionAnchor=nil
+        selection=[]
+        selecting=false
+        review=nil
+    }
+    func applyBatch(_ plan:BatchPlan) {
+        guard review?.id==plan.id,!data.busy,!data.shots else{return}
+        review=nil
+        let chosen=plan.projectScope?.members(data.rows) ?? AgentTree(scope:scoped,matches:filtered,query:!term.isEmpty,expanded:expandedAgents).selectable.filter{selection.contains($0.s("uid"))}
+        guard batchScope==plan.scope,chosen.count==plan.rows.count,
+              zip(chosen,plan.rows).allSatisfy({a,b in
+                  a.s("uid")==b.s("uid") && a.number("rev")==b.number("rev") && a.s("bucket")==b.s("bucket")
+              }) else {resetBatch();data.error="筛选或会话状态已变化，请重新选择";return}
+        data.feedback=""
+        var payload=plan.payload
+        payload["removeEmpty"]=data.removeEmpty
+        data.request(payload){result in
+            if !plan.trash, let response=result as? Object {
+                resetBatch();data.reportSync(response);data.load();return
+            }
+            guard let response=result as? Object, response.number("changed")==plan.eligible.count else {
+                data.error="请刷新列表核对处理结果";return
+            }
+            resetBatch()
+            if let scope=plan.projectScope {
+                if scope.paths.contains(data.savedProjects[scope.source] ?? "") {data.savedProjects[scope.source]=nil}
+                if data.section==scope.source && (scope.paths.contains(data.project) || plan.rows.contains(where:{$0.inProject(data.project)})) {data.pick(scope.source,"")}
+            }
+            data.reportSync(response)
+            data.feedback=plan.clear ? "已从废纸篓移除 \(plan.eligible.count) 条":"已移入废纸篓 · \(plan.eligible.count) 条"
+            data.load()
+        }
+    }
     var sidebar:some View {
         VStack(alignment:.leading,spacing:4){
             HStack(spacing:9){
@@ -267,14 +464,24 @@ struct Studio:View {
             ScrollView {LazyVStack(alignment:.leading,spacing:3){
                 ForEach(data.tools.indices,id:\.self){i in tree(data.tools[i])}
             }.padding(.trailing,5)}
+            if !projectSource.isEmpty {
+                let chosen=ProjectScope(source:projectSource,paths:projectsPicked)
+                if projectsPicked.isEmpty{
+                    Text("选择项目").foregroundStyle(Stone.muted).frame(maxWidth:.infinity).padding(.vertical,10)
+                }else{
+                    BatchActions(rows:chosen.members(data.rows),scope:batchScope,projects:chosen,review:$review)
+                }
+            }else{
             Text("整理").font(.caption.bold()).foregroundStyle(Stone.muted).padding(.leading,10).padding(.top,20).padding(.bottom,4)
-            nav("本地归档","archivebox")
-            nav("Codex 归档","externaldrive")
+            nav("归档管理","archivebox")
             nav("废纸篓","trash")
             Spacer()
+            }
             Divider()
 
             HStack{
+                Button{data.settingsOpen=true}label:{Image(systemName:"gearshape").font(.system(size:15))}
+                    .buttonStyle(.plain).help("设置").accessibilityLabel("设置").keyboardShortcut(",",modifiers:.command)
                 ThemeMenu(choice:$data.theme)
                 Spacer()
                 Image(systemName:"lock").help("仅本机索引").accessibilityLabel("仅本机索引")
@@ -289,11 +496,16 @@ struct Studio:View {
             VStack(alignment:.leading,spacing:16){
                 HStack(spacing:14){
                     Text(current).font(.system(size:25,weight:.bold))
-                    if !data.project.isEmpty {Image(systemName:"chevron.right").foregroundStyle(Stone.muted);Text((data.project as NSString).lastPathComponent).font(.title3.bold()).lineLimit(1).help(data.project)}
+                    if !data.project.isEmpty {Image(systemName:"chevron.right").foregroundStyle(Stone.muted);Text(data.project.scopeName).font(.title3.bold()).lineLimit(1).help(data.project.scopeDetail)}
                     Spacer()
                     HStack {
-                        Image(systemName:"magnifyingglass")
-                        TextField("搜索项目、会话或 ID",text:$data.query).textFieldStyle(.plain).focused($focused).onSubmit{openFirst()}
+                        if projectMode {
+                            Menu {
+                                Button("搜索当前项目") { focused=true }
+                                Button("搜索工作台 · 标题与 ID") {let term=data.query;data.go("工作台");data.query=term;focused=true}
+                            } label:{Image(systemName:"magnifyingglass")}.menuStyle(.borderlessButton).fixedSize().help("搜索范围")
+                        } else { Image(systemName:"magnifyingglass") }
+                        TextField(projectMode ? "搜索当前项目":(data.tools.contains{$0.s("src")==data.section} ? "搜索 "+current:"搜索项目、会话或 ID"),text:$data.query).textFieldStyle(.plain).focused($focused).onSubmit{openFirst()}
                         if data.query.isEmpty{Text("⌘ K").font(.caption)}
                         else{Button{data.query=""}label:{Image(systemName:"xmark.circle.fill")}.buttonStyle(.plain)}
                     }.foregroundStyle(Stone.muted).padding(9).frame(width:255).frost(8)
@@ -302,36 +514,121 @@ struct Studio:View {
                 }
                 if !data.error.isEmpty {Text(data.error).foregroundStyle(.red)}
                 if !data.feedback.isEmpty {Label(data.feedback,systemImage:"checkmark.circle").foregroundStyle(Stone.success)}
+                if !data.syncStatus.isEmpty {SyncNotice(data:data)}
                 if logs {logList} else {sessions}
             }.padding(.horizontal,26).padding(.top,22).padding(.bottom,10).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
         }.background(Stone.canvas).frame(minWidth:980,minHeight:690).disabled(data.busy)
-        .onChange(of:data.section+data.project+data.query+data.period){_,_ in pageSize=60}
+        .task(id:searchKey){await findContent()}
+        .onChange(of:batchScope){_,_ in pageSize=60;data.pending="";resetBatch()}
+        .onChange(of:data.panel){_,open in if open {resetBatch()}}
+        .onReceive(data.$rows){_ in if selecting || !projectSource.isEmpty {resetBatch()}}
+        .onChange(of:data.demoTab){_,stage in
+            guard data.shots else{return}
+            if stage=="SelectVisible" {
+                selecting=true
+                selection=Set(filtered.map{$0.s("uid")})
+            }
+            if stage=="BatchClose" {resetBatch()}
+            if stage=="BatchSelection" {
+                if CommandLine.arguments.contains("--project-gallery"){
+                    projectSource="Codex";projectsPicked=["/Demo/Atlas","/Demo/Orbit"]
+                }else{
+                    selecting=true
+                    selection=["0","2","3"]
+                }
+            } else if stage=="BatchReview" {
+                if CommandLine.arguments.contains("--project-gallery") {
+                    let scope=ProjectScope(source:"Codex",paths:projectsPicked)
+                    review=BatchPlan(trash:true,rows:scope.members(data.rows),scope:batchScope,projectScope:scope)
+                    return
+                }
+                review=BatchPlan(trash:!CommandLine.arguments.contains("--batch-archive"),rows:filtered.filter{selection.contains($0.s("uid"))},scope:batchScope)
+            }
+        }
+        .sheet(isPresented:$data.settingsOpen){ProjectSettings(data:data).preferredColorScheme(data.theme.scheme)}
+        .sheet(item:$review){plan in
+            BatchReview(plan:plan,data:data){applyBatch(plan)}.preferredColorScheme(data.theme.scheme)
+        }
         .onChange(of:data.focus){_,_ in focused=true}
 
         .sheet(isPresented:$data.panel,onDismiss:{if data.dirty{data.dirty=false;data.load()}}){Inspector(data:data).preferredColorScheme(data.theme.scheme)}
     }
     var body:some View {
-        let act=data.pending
-        let caption:String=["trash":"移入本地废纸篓？","nativeRestore":"在 Codex 恢复副本？"][""+act] ?? "在 Codex 归档副本？"
-        let info=act=="trash" ? "只在 EasySession 隐藏，可从废纸篓恢复。":"仅操作导入的副本。请先关闭该会话。此操作会改变 Codex 中的状态。"
-        let lines=["title","cwd","id"].map{data.candidate.s($0)}+[info]
-        let shown=Binding<Bool>(get:{!data.pending.isEmpty},set:{if !$0 {data.pending=""}})
-        return layout.alert(caption,isPresented:shown){
-            Button("取消",role:.cancel){}
-            Button("确认",role:.destructive){data.organize(data.candidate,act,true)}
-        }message:{Text(lines.joined(separator:"\n"))}.preferredColorScheme(data.theme.scheme)
+        layout.preferredColorScheme(data.theme.scheme)
     }
     var grouped:[Object] {data.rows.filter{data.group($0)}}
-    var filtered:[Object] {
+    @State private var result:SearchResult?
+    var projectMode:Bool {(data.project.isScope || data.project.hasPrefix("repo:")) && !logs && !["废纸篓","归档管理"].contains(data.section)}
+    var term:String {data.query.trimmingCharacters(in:.whitespacesAndNewlines)}
+    var searchKey:SearchSnapshot? {
+        guard projectMode,!term.isEmpty else{return nil}
+        return SearchSnapshot(scope:[data.section,data.project,data.period,term],versions:scoped.map(PreviewSource.init))
+    }
+    var searching:Bool {searchKey != nil && result?.snapshot != searchKey}
+    func findContent() async {
+        result=nil
+        guard let key=searchKey else{return}
+        do {try await Task.sleep(for:.milliseconds(270))}catch{return}
+        guard !Task.isCancelled,searchKey==key else{return}
+        let rows=scoped.map{$0.filter{["src","cwd","path","id","uid","bucket","native","previewVersion","worktreeMain","outside","scopeKey","repositoryKey"].contains($0.key)}}
+        let stop=SearchStop()
+        let answer=await withTaskCancellationHandler {
+            await ProjectSearch.shared.read(key,rows:rows,stop:stop)
+        } onCancel:{stop.stop()}
+        if !Task.isCancelled && key==searchKey {result=answer}
+    }
+    var scoped:[Object] {
         let cutoff=data.period=="全部时间" ? 0:Int(Date().timeIntervalSince1970)-(data.period=="近 7 天" ? 7:30)*86400
-        return grouped.filter{(data.project.isEmpty || data.project==$0.directory) && $0.number("mtime")>=cutoff && $0.matches(data.query)}.sorted{$0.number("mtime")>$1.number("mtime")}
+        return grouped.filter{$0.inProject(data.project) && $0.number("mtime")>=cutoff }.sorted{$0.number("mtime")>$1.number("mtime")}
+    }
+    var filtered:[Object] {
+        guard let key=searchKey else{return scoped.filter{$0.matches(term)}}
+        let matches=result?.snapshot==key ? result?.hits ?? [:] : [:]
+        return scoped.filter{r in matches[r.s("uid")] != nil || ["title","id","shortTitle"].contains{r.s($0).localizedCaseInsensitiveContains(term)}}
     }
     func openFirst(){
+        guard !selecting && projectSource.isEmpty else{return}
         if logs {if let r=data.receipts.first(where:{$0.matches(data.query)}) {data.showReceipt(r)}}
-        else if let r=filtered.first {data.select(r)}
+        else if let r=filtered.first,!r.yes("indexOnly"){data.select(r)}
+    }
+    func sessionNode(_ node:AgentTree.Node,list:[Object],match:String?)->some View{
+        let uid=node.row.s("uid")
+        return VStack(alignment:.leading,spacing:0){
+            Entry(selecting:selecting && !node.context,selection:selection,toggle:{
+                let shift=NSEvent.modifierFlags.contains(.shift)
+                toggleSelection(uid,order:shift ? list.map{$0.s("uid")}:[],picked:&selection,anchor:&sessionAnchor,range:shift)
+            },data:data,r:node.row,match:node.context ? "匹配的子代理":match)
+            .disabled((selecting && node.context) || node.row.yes("indexOnly"))
+            if node.count>0 {
+                Button{
+                    if !expandedAgents.insert(uid).inserted {expandedAgents.remove(uid)}
+                }label:{
+                    Label("子代理 · "+String(node.count),systemImage:node.open ? "chevron.down":"chevron.right")
+                }.buttonStyle(.plain).font(.caption.weight(.medium)).foregroundStyle(Stone.muted)
+                .disabled(selecting || !term.isEmpty).padding(.leading,56).padding(.bottom,9)
+            }
+        }.padding(.leading,CGFloat(min(node.level,6))*20)
+    }
+    var archiveControls:some View {
+        HStack {
+            Picker("来源",selection:$data.archiveFilter){
+                Text("全部").tag("全部")
+                Text("Codex").tag("Codex")
+                Text("Antigravity App").tag("AG App")
+                if data.hasLegacy {Text("旧版标记").tag("旧版标记")}
+            }.labelsHidden().pickerStyle(.segmented).fixedSize().disabled(selecting)
+             .onChange(of:data.archiveFilter){_,_ in data.project=""}
+            if data.indexUnavailable {Text("Codex 列表不可用").foregroundStyle(Stone.waiting)}
+            else if data.archiveFilter=="旧版标记"{Text("仅本地，可恢复显示").foregroundStyle(Stone.muted)}
+            else if data.archiveFilter=="AG App"{Text("原生归档只读").foregroundStyle(Stone.muted)}
+            Spacer()
+        }.font(.callout)
     }
     var sessions:some View {
-        let list=filtered
+        let matches=filtered
+        let tree=AgentTree(scope:scoped,matches:matches,query:!term.isEmpty,expanded:expandedAgents)
+        let list=tree.selectable
+        let active = searchKey != nil && result?.snapshot==searchKey ? result : nil
         let projects=Array(Set(grouped.map{$0.directory}.filter{!$0.isEmpty})).sorted()
         return VStack(alignment:.leading,spacing:13){
             if data.section=="工作台" && data.query.isEmpty {
@@ -345,31 +642,59 @@ struct Studio:View {
                 }.background(GeometryReader{box in Color.clear.onAppear{tilesHeight=box.size.height}.onChange(of:box.size.height){_,h in tilesHeight=h}})
                 }.frame(height:tilesHeight)
             } else if let t=data.tools.first(where:{$0.s("src")==data.section}){
-                HStack(spacing:12){Badge(src:data.section);Text(t.yes("available") ? "已检测到本机入口":"未检测到入口，仍可读取已有转录");Divider().frame(height:16);Text(t.s("cap"));Spacer();Text("\(projects.count) 个项目")}.foregroundStyle(Stone.muted).padding(.bottom,4)
-            } else if ["本地归档","废纸篓","Codex 归档"].contains(data.section){
-                Label(data.section=="Codex 归档" ? "读取 Codex 归档目录。仅本应用导入的副本可在此恢复。":"只改变 EasySession 中的显示状态。原工具的文件和历史保持不变。",systemImage:"info.circle").foregroundStyle(Stone.muted)
+                HStack(spacing:12){Badge(src:data.section);Text(t.yes("available") ? "已检测到本机入口":"未检测到入口，仍可读取已有转录");Divider().frame(height:16);Text(t.s("cap"));Spacer();Text("\(HarnessCounts(data.rows,data.section).projects) 个项目")}.foregroundStyle(Stone.muted).padding(.bottom,4)
+            } else if data.section=="归档管理" {
+                archiveControls
             }
             HStack{
-                Text("会话").font(.headline)
-                Text("\(list.count)").font(.callout.monospacedDigit()).foregroundStyle(Stone.muted)
+                if !selecting {
+                Text(term.isEmpty ? "会话":"匹配记录").font(.headline)
+                Text(String(term.isEmpty ? tree.nodes.filter{$0.level==0}.count : matches.count)).font(.callout.monospacedDigit()).foregroundStyle(Stone.muted)
+                if searching {ProgressView().controlSize(.small)}
+                else if let active, active.skipped>0 {Text("\(active.skipped) 条需刷新").font(.caption).foregroundStyle(Stone.muted)}
                 Spacer()
+                }
+                if selecting{
+                    Button(selection.count==list.count ? "取消全选":"全选 \(list.count)"){
+                        selection=selection.count==list.count ? []:Set(list.map{$0.s("uid")})
+                        sessionAnchor=nil
+                    }.help("仅选择已展开的匹配会话").buttonStyle(.plain).foregroundStyle(Color.blue)
+                    Spacer()
+                    Button("完成"){resetBatch()}.buttonStyle(StoneButton(primary:true)).keyboardShortcut(.cancelAction)
+                }else if projectSource.isEmpty {
+                    Button{
+                        if ["归档管理","废纸篓"].contains(data.section) {
+                            expandedAgents.formUnion(scoped.map{$0.s("treeParent")}.filter{!$0.isEmpty})
+                        }
+                        selecting=true
+                    }label:{Label("选择",systemImage:"checkmark.circle")}
+                        .buttonStyle(StoneButton()).disabled(list.isEmpty || searching).accessibilityLabel("选择会话")
+                }
+                if !selecting {
                 Menu{
                     Button("所有项目"){data.project=""}
-                    ForEach(projects,id:\.self){p in Button(p){data.project=p}}
-                }label:{Label(data.project.isEmpty ? "所有项目":URL(fileURLWithPath:data.project).lastPathComponent,systemImage:"folder")}.menuStyle(.borderlessButton).padding(.horizontal,9).padding(.vertical,5).frost(8).frame(maxWidth:190)
+                    ForEach(HarnessCounts(data.rows,data.section).sections.filter{$0.linked},id:\.key){repo in
+                        Button(repo.root.scopeDetail+" · 全部工作区"){data.pick(data.section,repo.key)}
+                    }
+                    ForEach(projects,id:\.self){p in Button(p.scopeDetail){data.project=p; if let repo=HarnessCounts(data.rows,data.section).sections.first(where:{$0.linked && $0.paths.contains(p)}){data.expandedRepos.insert(data.section+repo.key)}}}
+                }label:{Label(data.project.isEmpty ? "所有项目":data.project.scopeName,systemImage:"folder")}.menuStyle(.borderlessButton).padding(.horizontal,9).padding(.vertical,5).frost(8).frame(maxWidth:190)
                 Picker("",selection:$data.period){ForEach(["全部时间","近 7 天","近 30 天"],id:\.self){Text($0)}}.labelsHidden().pickerStyle(.menu).buttonStyle(.borderless).frame(width:105)
+                }
             }.padding(.top,5)
-            if list.isEmpty {empty}
+            if list.isEmpty && searching {Spacer()} else if list.isEmpty {empty}
             else {
                 ScrollView{
                     LazyVStack(spacing:0){
-                        ForEach(list.indices.prefix(pageSize),id:\.self){i in
-                            Entry(data:data,r:list[i])
+                        ForEach(tree.nodes.indices.prefix(pageSize),id:\.self){i in
+                            sessionNode(tree.nodes[i],list:list,match:active?.hits[tree.nodes[i].row.s("uid")])
                             Divider().padding(.leading,60)
                         }
-                    if list.count>pageSize {Button("再显示 60 条"){pageSize+=60}.buttonStyle(StoneButton()).padding(10)}
+                    if tree.nodes.count>pageSize {Button("再显示 60 条"){pageSize+=60}.buttonStyle(StoneButton()).padding(10)}
                     }.padding(6)
                 }.frost(15).clipShape(RoundedRectangle(cornerRadius:15)).id(data.section+data.query+data.period+data.project)
+            }
+            if selecting && !selection.isEmpty {
+                BatchActions(rows:list.filter{selection.contains($0.s("uid"))},scope:batchScope,all:selection.count==list.count,review:$review)
             }
         }
     }
@@ -423,14 +748,14 @@ struct Quick:View {
                     Button{open();data.select(r)}label:{
                         HStack{
                             Badge(src:r.s("src"),size:30)
-                            VStack(alignment:.leading,spacing:2){Text(r.displayTitle).lineLimit(1);Text(r.folder).font(.caption).lineLimit(1).foregroundStyle(Stone.muted)}
+                            VStack(alignment:.leading,spacing:2){Text(r.displayTitle).lineLimit(1);HStack(spacing:4){OrcaBadge(row:r);Text(r.folder).font(.caption).lineLimit(1).foregroundStyle(Stone.muted)}}
                             Spacer(minLength:1)
                         }.contentShape(Rectangle())
                     }.buttonStyle(.plain).help("迁移预览")
                     Button{open();data.resume(r)}label:{Image(systemName:"arrow.up.forward.square")}.buttonStyle(.plain).help(r.s("src")=="AG App" ? "打开应用":"继续原会话")
-                    Menu{
+                    if r.number("agentDepth")==0 { Menu{
                         ForEach(data.destinations.filter{$0 != r.s("src")},id:\.self){dest in MigrationButton(destination:dest){open();data.select(r,dest)}}
-                    }label:{Image(systemName:"arrow.triangle.branch")}.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                    }label:{Image(systemName:"arrow.triangle.branch")}.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize() }
                 }
             }
             Divider()
@@ -509,6 +834,46 @@ struct Quick:View {
         v.cacheDisplay(in:v.bounds,to:rep)
         try? rep.representation(using:.png,properties:[:])?.write(to:URL(fileURLWithPath:FileManager.default.currentDirectoryPath+"/previews/"+name+".png"))
     }
+    func searchGallery(){
+        let folder=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        do {
+            try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
+            let source="AG App", cwd="/Demo/Atlas"
+            let samples=[
+                ["索引服务", #"{"type":"USER_INPUT","content":"索引如何更新？"}"#, #"{"type":"PLANNER_RESPONSE","content":"决定采用增量更新，索引按文件版本失效。"}"#],
+                ["核对索引", #"{"type":"PLANNER_RESPONSE","content":"已核对索引版本。缓存仅用于本地搜索。","tool_calls":[{"name":"read_file"}]}"#, #"{"type":"GENERIC","content":"ignored"}"#, #"{"type":"PLANNER_RESPONSE","content":"验证完成，同名目录已隔离。"}"#],
+                ["回归范围", #"{"type":"USER_INPUT","content":"请验证缓存过期后能否读到新版本。"}"#, #"{"type":"USER_INPUT","content":"继续测试"}"#],
+                ["接口联调", #"{"type":"GENERIC","content":"缓存"}"#]
+            ]
+            var rows=[Object]()
+            for (index,sample) in samples.enumerated(){
+                let file=folder.appendingPathComponent(String(index)+".jsonl")
+                try sample.dropFirst().joined(separator:"\n").write(to:file,atomically:true,encoding:.utf8)
+                var row:Object=["src":source,"id":String(index),"uid":source+"/"+String(index),"path":file.path,"title":sample[0],"cwd":cwd,"previewVersion":HistoryLoader.version(file.path) ?? "","bucket":"active","mtime":Int(Date().timeIntervalSince1970)-3600*index]
+                if index==1{row["agentName"]="Scout";row["agentDepth"]=1;row["agentStatus"]="COMPLETED";row["parentID"]="0";row["treeParent"]="AG App/0"}
+                rows.append(row)
+            }
+            data.rows=rows
+            data.pick(source,cwd)
+            data.theme = .light
+            DispatchQueue.main.asyncAfter(deadline:.now()+1.5){
+                self.capture(self.window.contentView!,"AgentTree")
+                self.data.query="缓存"
+            }
+            DispatchQueue.main.asyncAfter(deadline:.now()+4){
+                self.capture(self.window.contentView!,"ProjectSearch")
+                self.data.theme = .dark
+                self.data.select(self.data.rows[1])
+            }
+            DispatchQueue.main.asyncAfter(deadline:.now()+7){
+                if let view=self.window.attachedSheet?.contentView{self.capture(view,"AgentPreview")}
+                if let domain=AppTheme.galleryDomain {AppTheme.preferences?.removePersistentDomain(forName:domain)}
+                self.data.panel=false
+                try? FileManager.default.removeItem(at:folder)
+                DispatchQueue.main.asyncAfter(deadline:.now()+0.8){NSApp.terminate(nil)}
+            }
+        } catch {NSApp.terminate(nil)}
+    }
     func gallery(){
         let names=["Codex","Claude","AG App","agy"]
         let labels=["Codex","Claude Code","Antigravity App","Antigravity CLI"]
@@ -521,8 +886,185 @@ struct Quick:View {
             let when=Int(Date().timeIntervalSince1970)-i*i*134
             data.rows.append(["src":src,"uid":String(i),"id":UUID().uuidString,"title":titles[i%8],"bucket":"active","mtime":when,"cwd":"/Demo/"+["Atlas","Orbit","EasySession","Workbench","Northwind"][i%5],"star":i%5==1 ? 1:0])
         }
+        data.rows[3]["orca"]=true // Synthetic gallery provenance
         data.rows[4]["cwd"]="/Archive/Atlas"
         data.rows[7]["cwd"]=""
+        if CommandLine.arguments.contains("--worktree-gallery"),let suite=AppTheme.galleryDomain {
+            let examples=[("Claude","核对搜索结果","/Worktrees/Aurora"),("Claude","验证数据导入","/Worktrees/Aurora"),
+                          ("Claude","更新构建说明","/Demo/Atlas"),("Claude","检查单元测试","/Worktrees/Quartz"),
+                          ("Claude","核对依赖版本","/Other/Atlas"),("Codex","整理导航样式","/Demo/Orbit")]
+            data.rows=examples.enumerated().map {i,item in
+                ["uid":String(i),"id":UUID().uuidString,"src":item.0,"title":item.1,"cwd":item.2,
+                 "bucket":"active","mtime":Int(Date().timeIntervalSince1970)-i*1000,
+                 "worktreeMain":item.2.hasPrefix("/Worktrees/") ? "/Demo/Atlas":"","orcaWorkspace":i<2] as Object
+            }
+            data.pick("Claude","repo:/Demo/Atlas")
+            data.theme = .light
+            DispatchQueue.main.asyncAfter(deadline:.now()+1.2){
+                self.capture(self.window.contentView!,"Repository")
+                self.data.theme = .dark
+                self.data.pick("Claude","/Worktrees/Aurora")
+            }
+            DispatchQueue.main.asyncAfter(deadline:.now()+2.6){
+                self.capture(self.window.contentView!,"Worktree")
+                self.data.theme = .light
+                self.data.pick("Codex","")
+                self.data.reportSync(["syncResults":[["ok":true,"desktopChanged":true] as Object]])
+            }
+            DispatchQueue.main.asyncAfter(deadline:.now()+3.9){
+                self.capture(self.window.contentView!,"Refresh")
+                self.data.demoTab="RefreshGuide"
+            }
+            DispatchQueue.main.asyncAfter(deadline:.now()+5.1){
+                if let view=NSApp.windows.first(where:{$0.isVisible && $0.frame.width>250 && $0.frame.width<375 && $0.frame.height<235})?.contentView {self.capture(view,"Guide")}
+                AppTheme.preferences?.removePersistentDomain(forName:suite)
+                NSApp.terminate(nil)
+            }
+            return
+        }
+        if CommandLine.arguments.contains("--orca-gallery"),let suite=AppTheme.galleryDomain {
+            let examples=[("Claude","整理索引任务","/Demo/Atlas"),("Claude","整理索引任务","/Demo/Atlas"),
+                          ("Codex","检查合并结果","/Demo/Orbit"),("agy","审核测试覆盖","/Demo/Harbor"),
+                          ("AG App","复查预览布局","/Demo/Atlas"),("Claude","核对依赖版本","/Other/Atlas")]
+            data.rows=examples.enumerated().map {i,item in
+                ["uid":String(i),"id":UUID().uuidString,"src":item.0,"title":item.1,"cwd":item.2,
+                 "bucket":"active","mtime":Int(Date().timeIntervalSince1970)-i*1000,
+                 "orca":i==2 || i==3,"orcaWorkspace":i==0 || i==1 || i==4,"star":1] as Object
+            }
+            data.go("收藏")
+            data.theme = .light
+            DispatchQueue.main.asyncAfter(deadline:.now()+1.2){
+                self.capture(self.window.contentView!,"Provenance")
+                self.data.theme = .dark
+                self.data.pick("Claude","/Demo/Atlas")
+            }
+            DispatchQueue.main.asyncAfter(deadline:.now()+2.6){
+                self.capture(self.window.contentView!,"Worktree")
+                AppTheme.preferences?.removePersistentDomain(forName:suite)
+                NSApp.terminate(nil)
+            }
+            return
+        }
+        if CommandLine.arguments.contains("--management-gallery"),let suite=AppTheme.galleryDomain {
+            data.theme = .light
+            for i in data.rows.indices {
+                var row=data.rows[i]
+                if i<32 {
+                    row["src"]="AG App";row["outside"]=i>=25
+                    row["cwd"]=i>=25 ? "":"/Demo/"+["Atlas","Nova","Orion","Pulse","Widget"][i%5]
+                }else if i<36{
+                    row["src"]=i<34 ? "Codex":"AG App"
+                    if i==33{row["bucket"]="trash"}
+                    row["native"]=i<34;row["codexVisible"]=i<34;row["archiveGroup"]=i>=34
+                }else{row["bucket"]=i<39 ? "trash":"dismissed"
+                    if i==36 || i==37 {row["src"]="Claude";row["claudeStored"]=i==36}
+                }
+                data.rows[i]=row
+            }
+            data.go("AG App")
+            DispatchQueue.main.asyncAfter(deadline:.now()+1.3){
+                self.capture(self.window.contentView!,"Counts")
+                self.data.go("归档管理")
+            }
+            DispatchQueue.main.asyncAfter(deadline:.now()+2.0){self.data.organize(self.data.rows[32],"trash")}
+            DispatchQueue.main.asyncAfter(deadline:.now()+2.65){
+                if let view=NSApp.windows.first(where:{$0.isVisible && $0.frame.width>250 && $0.frame.width<340 && $0.frame.height<220})?.contentView {self.capture(view,"Single")}
+                self.data.pending=""
+            }
+            DispatchQueue.main.asyncAfter(deadline:.now()+3.0){self.data.organize(self.data.rows[33],"deleteCodexArchive")}
+            DispatchQueue.main.asyncAfter(deadline:.now()+3.6){
+                if let view=NSApp.windows.first(where:{$0.isVisible && $0.frame.width>250 && $0.frame.width<340 && $0.frame.height<260})?.contentView {self.capture(view,"Permanent")}
+                self.data.pending=""
+            }
+            DispatchQueue.main.asyncAfter(deadline:.now()+4.0){self.data.demoTab="SelectVisible"}
+            DispatchQueue.main.asyncAfter(deadline:.now()+4.8){
+                self.capture(self.window.contentView!,"Archive")
+                self.data.demoTab="BatchClose";self.data.go("废纸篓");self.data.theme = .dark
+            }
+            DispatchQueue.main.asyncAfter(deadline:.now()+5.6){self.data.demoTab="SelectVisible"}
+            DispatchQueue.main.asyncAfter(deadline:.now()+6.3){
+                self.capture(self.window.contentView!,"Trash")
+                self.data.demoTab="BatchReview"
+            }
+            DispatchQueue.main.asyncAfter(deadline:.now()+7.3){
+                if let view=self.window.attachedSheet?.contentView{self.capture(view,"Confirm")}
+                self.data.demoTab="BatchFinal"
+            }
+            DispatchQueue.main.asyncAfter(deadline:.now()+8.2){
+                if let view=NSApp.windows.first(where:{$0.isVisible && $0.frame.width>250 && $0.frame.width<330 && $0.frame.height<220})?.contentView {self.capture(view,"Final")}
+                self.data.demoTab="BatchDismiss"
+            }
+            DispatchQueue.main.asyncAfter(deadline:.now()+8.9){
+                self.data.demoTab="BatchClose"
+                AppTheme.preferences?.removePersistentDomain(forName:suite)
+                DispatchQueue.main.asyncAfter(deadline:.now()+2.6){NSApp.terminate(nil)}
+            }
+            return
+        }
+        if CommandLine.arguments.contains("--archive-gallery"),let suite=AppTheme.galleryDomain {
+            let restore=CommandLine.arguments.contains("--verify-pref")
+            guard data.removeEmpty != restore else {NSApp.terminate(nil);return}
+            data.removeEmpty=restore
+            data.theme = restore ? .dark : .light
+            data.rows=Array(data.rows.prefix(2))
+            for i in data.rows.indices {
+                data.rows[i].merge(["bucket":"trash","src":"Codex","native":true,"owned":true,"cwd":"/Demo/Atlas"]){_,v in v}
+            }
+            data.go("废纸篓")
+            data.reportSync(["syncResults":[["ok":true,"project":"removed"] as Object]])
+            DispatchQueue.main.asyncAfter(deadline:.now()+1.5){
+                self.capture(self.window.contentView!,restore ? "SyncDark":"Sync")
+                if restore {AppTheme.preferences?.removePersistentDomain(forName:suite)}
+                NSApp.terminate(nil)
+            }
+            return
+        }
+        if CommandLine.arguments.contains("--settings-gallery"){
+            data.theme = .light
+            DispatchQueue.main.asyncAfter(deadline:.now()+0.6){self.data.settingsOpen=true}
+            DispatchQueue.main.asyncAfter(deadline:.now()+2){
+                if let sheet=self.window.attachedSheet?.contentView {self.capture(sheet,"Settings")}
+                self.data.removeEmpty=false
+                self.data.theme = .dark
+            }
+            DispatchQueue.main.asyncAfter(deadline:.now()+3){
+                if let sheet=self.window.attachedSheet?.contentView {self.capture(sheet,"SettingsDark")}
+                self.data.settingsOpen=false
+                if let domain=AppTheme.galleryDomain {AppTheme.preferences?.removePersistentDomain(forName:domain)}
+                DispatchQueue.main.asyncAfter(deadline:.now()+0.7){NSApp.terminate(nil)}
+            }
+            return
+        }
+        if CommandLine.arguments.contains("--search-gallery"){
+            searchGallery()
+            return
+        }
+        if CommandLine.arguments.contains("--batch-gallery") {
+            if CommandLine.arguments.contains("--project-gallery"){data.pick("Codex","")}
+            data.theme=CommandLine.arguments.contains("--gallery-light") ? .light:.dark
+            DispatchQueue.main.asyncAfter(deadline:.now()+0.65){
+                self.capture(self.window.contentView!,"Batch-Start")
+                self.data.demoTab="BatchSelection"
+            }
+            DispatchQueue.main.asyncAfter(deadline:.now()+1.5){
+                self.capture(self.window.contentView!,"Batch-Select")
+                self.data.demoTab="BatchReview"
+            }
+            DispatchQueue.main.asyncAfter(deadline:.now()+2.5){
+                if let sheet=self.window.attachedSheet?.contentView {self.capture(sheet,"Batch-Review")}
+                self.data.demoTab="BatchFinal"
+            }
+            DispatchQueue.main.asyncAfter(deadline:.now()+3.45){
+                if let view=NSApp.windows.first(where:{$0.isVisible && $0.frame.width>250 && $0.frame.width<330 && $0.frame.height<220})?.contentView {self.capture(view,"Batch-Final")}
+                self.data.demoTab="BatchDismiss"
+            }
+            DispatchQueue.main.asyncAfter(deadline:.now()+4.1){
+                if let domain=AppTheme.galleryDomain {AppTheme.preferences?.removePersistentDomain(forName:domain)}
+                self.data.demoTab="BatchClose"
+                DispatchQueue.main.asyncAfter(deadline:.now()+0.75){NSApp.terminate(nil)}
+            }
+            return
+        }
         print("gallery launch theme",data.theme.rawValue)
         data.theme = .system
         DispatchQueue.main.asyncAfter(deadline:.now()+0.35){
@@ -574,7 +1116,7 @@ struct Quick:View {
             ["kind":"call","label":"工具 · Edit · IndexTests.swift · 失败","seq":3,"index":38,"round":19,"resultSeq":4,"ref":"edit_02","eligible":true],
             ["kind":"visible","label":"公开摘要 · 已确认仅在事务提交后保存偏移量。","seq":5,"index":38,"round":19,"eligible":true],
             ["kind":"observation","label":"未关联观察","seq":6,"index":38,"round":19,"eligible":false]]
-        let packet:Object=["events":events,"caps":["Codex Desktop":"原生轨迹与文字引用"]]
+        let packet:Object=["events":events,"caps":["Codex Desktop":"原生轨迹 · 其余留在本机"]]
         return ["projectAvailable":true,"destinationRoots":["Codex":"~/.codex/sessions"],"plans":["Codex":["mode":"FULL","estimated":true]],"packet":packet,"desktop":true,"timeline":turns,"local":fields,"items":sample,"total":40]
     }
     func captureStep(_ i:Int){
@@ -595,11 +1137,11 @@ struct Quick:View {
             if i==3 {self.data.demoTab="CloseEvents";self.data.step=3;self.data.busy=true;self.data.stages=["检查项目与源版本","检查工作目录","登记桌面项目","转换已选择的消息","导入 Codex 历史"]}
             if i==4 {
                 self.data.busy=false;self.data.step=4
-                self.data.receipt=["src":"AG App","target":"Claude","cwd":"/Demo/EasySession","command":"claude --resume demo","suggestedTitle":"【from Antigravity App】 测试任务","state":"已回读","path":"/Demo/History/example.jsonl"]
+                self.data.receipt=["src":"AG App","target":"Claude","cwd":"/Demo/EasySession","command":"claude --resume demo","nativeTitle":true,"suggestedTitle":"【from Antigravity App】 测试任务","state":"已回读","path":"/Demo/History/example.jsonl"]
             }
             if i==5 {
                 self.data.receipt=[:];self.data.step=2
-                self.data.plan["plans"]=["Codex":["mode":"REVIEW","requiresReview":true,"evidence":"示例：恢复后核对偏移量。"]]
+                self.data.target="agy";self.data.plan["plans"]=["agy":["mode":"REVIEW","requiresReview":true,"evidence":"示例：恢复后核对偏移量。"]]
             }
             if i==6 {
                 self.data.options=["engines":["Codex":true,"Claude":true,"agy":true],"evidence":"示例：恢复后核对偏移量。"]

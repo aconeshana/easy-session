@@ -14,7 +14,7 @@ import (
 
 func archive(e *Env, r M, restore bool) {
 	exe := e.Bin + "/codex"
-	if r.B("desktop") {
+	if r.B("desktop") || r.B("bundledResume") {
 		exe = e.Exe
 	}
 	c := desktop.Start(exe, e.Home, nil)
@@ -27,11 +27,28 @@ func archive(e *Env, r M, restore bool) {
 }
 func Organize(e *Env, q M) M {
 	row, action := q.Obj("row"), q.S("action")
+	Require(!Has(action, "dismiss", "archive"), "请使用原生归档或从废纸篓确认范围")
 	adapters.Lookup(row.S("src"))
 	uid := catalog.UID(row)
 	Require(row.S("id") != "" && row.S("uid") == uid, "记录不匹配")
 	if Has(action, "trash", "nativeArchive", "nativeRestore") {
 		Require(q.S("confirm") == uid, "需要确认当前会话")
+	}
+	if row.B("syncCodex") && Has(action, "trash", "restore", "repairArchive", "repairRestore") {
+		Require(q.S("confirm") == uid && row.S("src") == "Codex", "需要确认同步范围")
+		if Has(action, "repairArchive", "repairRestore") {
+			tag := store.Tags(e)[uid]
+			Require(tag.N("rev") == row.N("rev"), "本地状态已变化")
+			return syncCopies(e, q, []M{row}, action == "repairRestore")
+		}
+		out := store.Change(e, row, action)
+		return out.Merge(syncCopies(e, q, []M{row}, action == "restore"))
+	}
+	if row.S("src") == "Claude" && Has(action, "trash", "restore", "syncClaude") {
+		Require(q.S("confirm") == uid || !row.B("moveClaude") && action == "restore", "请确认当前会话")
+		var out M
+		store.WithClaude(e, []M{row}, action, func() { out = store.Change(e, row, action) })
+		return out
 	}
 	if !Has(action, "nativeArchive", "nativeRestore") {
 		return store.Change(e, row, action)
@@ -184,4 +201,56 @@ func Manage(e *Env, q M) M {
 	}
 	store.Update(e, r)
 	return r
+}
+
+// Confirm the exact ordered selection before any local changes or sync attempts.
+func BatchOrganize(e *Env, q M) M {
+	action := q.S("action")
+	rows := q.All("rows")
+	Require(Has(action, "trash", "dismiss") && q.S("confirm") == action && len(rows) > 0 && len(rows) == q.N("count"), "请重新确认批量范围")
+	seen := map[string]bool{}
+	for _, r := range rows {
+		adapters.Lookup(r.S("src"))
+		uid := catalog.UID(r)
+		Require(r.S("id") != "" && r.S("uid") == uid && r.S("confirm") == uid && !seen[uid] && r["rev"] != nil, "会话清单已变化，请刷新")
+		seen[uid] = true
+	}
+	if q["projectSrc"] != nil || q["projectCWD"] != nil || q["projectPaths"] != nil {
+		src := q.S("projectSrc")
+		paths, ok := q["projectPaths"].([]any)
+		if q["projectPaths"] == nil {
+			paths = []any{q["projectCWD"]}
+		} else {
+			Require(ok && q["projectCWD"] == nil, "项目范围无效")
+		}
+		Require(src != "" && len(paths) > 0 && len(paths) <= len(rows), "项目范围无效")
+		dirs := map[string]bool{}
+		for _, v := range paths {
+			path, _ := v.(string)
+			_, duplicate := dirs[path]
+			Require((filepath.IsAbs(path) || strings.HasPrefix(path, "native:") || strings.HasPrefix(path, "multi:")) && !duplicate, "目录范围无效")
+			dirs[path] = false
+		}
+		count := 0
+		for _, v := range catalog.Library(e).All("rows") {
+			path := catalog.ScopeKey(v)
+			if _, ok := dirs[path]; ok && v.S("src") == src && !v.B("native") && !v.B("archiveGroup") && !v.B("outside") && v.S("bucket") == "active" {
+				Require(seen[v.S("uid")], "项目会话已变化，请重新确认")
+				dirs[path] = true
+				count++
+			}
+		}
+		for _, found := range dirs {
+			Require(found, "项目会话已变化，请重新确认")
+		}
+		Require(count == len(rows), "项目范围已变化，请刷新")
+	}
+	if action == "dismiss" {
+		Require(q.B("localOnly"), "仅清空本地范围")
+	}
+	store.WithClaude(e, rows, action, func() { store.Batch(e, rows, action) })
+	if action == "dismiss" {
+		return M{"changed": len(rows)}
+	}
+	return M{"changed": len(rows)}.Merge(syncCopies(e, q, rows, false))
 }

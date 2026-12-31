@@ -9,6 +9,7 @@ import (
 	"github.com/aconeshana/easy-session/internal/recap"
 	"github.com/aconeshana/easy-session/internal/store"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -31,6 +32,7 @@ func preview(row M, e *Env, outputs traceOutputs) (M, *Plan) {
 		plans[target] = describe(d, target)
 	}
 	tracePreview(row, d, p, outputs)
+	preparePairs(row, d, p, outputs)
 	Require(before == recap.Version(row), "源已变化，请刷新")
 	t := recap.Timeline(d.Events)
 	local, payload := recap.Summary(t)
@@ -96,7 +98,7 @@ func Create(e *Env, q M) M {
 	e.Progress("检查项目与源版本")
 	e.Check()
 	var outputs traceOutputs
-	if q.B("desktopImport") && q.S("target") == "Codex" {
+	if nativeTarget(q.S("target")) {
 		outputs = traceOutputs{}
 	}
 	view, p := preview(row, e, outputs)
@@ -111,26 +113,26 @@ func Create(e *Env, q M) M {
 		mode = "Codex Desktop"
 	}
 	original := p.Source
-	if _, explicit := q["events"]; desk && !explicit {
+	if _, explicit := q["events"]; nativeTarget(target) && !explicit {
 		q["events"] = defaultTraceEvents(p, ids(q["exclude"]))
 	}
 	retained := selected(p, q)
 	Route(p, q, mode)
 	p.Source = retained
 	Require(q.S("sourceHash") == "" || q.S("sourceHash") == p.SourceHash, "源已变化")
-	w := checkpoint.ForMigration(retained, target)
+	w := conversionWindow(retained, target)
+	if nativeTarget(target) {
+		Require(q.S("draft") == "" && !q.B("includeSummary"), "原生转换不接受转交摘要")
+	}
 	draft, origin, examined := draftFor(e, q, p, w)
+	name := Title(row, view)
 	args := []any{row.S("src"), row.S("id"), target, cwd, q.S("version"), p.Items, desk}
 	var extra []any
+	if nativeTarget(target) {
+		extra = append(extra, "native-24", name, p.SourceHash)
+	}
 	if desk {
-		if w.Mode != "FULL" {
-			extra = append(extra, "codex-plaintext-boundary-v1")
-		}
-		if len(p.Special) > 0 {
-			extra = append(extra, "native-trace-checkpoint-1")
-		} else {
-			extra = append(extra, "markdown31")
-		}
+		extra = append(extra, "paginated", w.Mode)
 	}
 	base := slices.Clone(args)
 	if len(p.Selected) > 0 {
@@ -151,7 +153,7 @@ func Create(e *Env, q M) M {
 			continue
 		}
 		match := old.S("operation") == op && (old.S("sourceHash") == "" || old.S("sourceHash") == p.SourceHash)
-		if !match && draft == "" && old.S("manifest") == "" && old.S("version") == q.S("version") && old.S("source") == row.S("id") && old.S("target") == target && old.S("cwd") == cwd {
+		if !match && !nativeTarget(target) && draft == "" && old.S("manifest") == "" && old.S("version") == q.S("version") && old.S("source") == row.S("id") && old.S("target") == target && old.S("cwd") == cwd {
 			match = sameSelection(e, old, p, base, extra)
 		}
 		if match {
@@ -161,7 +163,7 @@ func Create(e *Env, q M) M {
 		}
 	}
 	e.Check()
-	name := Title(row, view)
+	p.Packet["title"] = name
 	Require(strings.HasPrefix(recap.Version(row), view.S("version")+"-"), "源已变化，请刷新")
 	key := ID()
 	folder := e.Root + "/" + key
@@ -181,11 +183,18 @@ func Create(e *Env, q M) M {
 	}()
 	e.Progress("写入本地 JSON 分片")
 	outputs.linkArchive(original, p, &w)
-	bundle := checkpoint.Export(e, folder, row, p, w, draft, origin, examined)
-	if desk {
-		restrictDesktop(p, w, draft, bundle.S("indexHint"))
-	} else if !Has(target, "agy", "AG App") {
-		restrict(p, w, draft, bundle.S("indexHint"))
+	var bundle M
+	if nativeTarget(target) {
+		bundle = checkpoint.NativeArchive(e, folder, row, p, w)
+		outputs.attach(p, folder)
+		if target == "Codex" && e.Exe == "" && w.Mode == "REUSE" {
+			bundle["checkpointMode"] = "FULL"
+			bundle["compactLocalOnly"] = true
+		} else if w.Mode == "REUSE" {
+			applyBoundary(p, w)
+		}
+	} else {
+		bundle = checkpoint.Export(e, folder, row, p, w, draft, origin, examined)
 	}
 	delete(bundle, "indexHint")
 	update(bundle)
@@ -204,24 +213,17 @@ func Create(e *Env, q M) M {
 	e.Progress("检查工作目录")
 	e.Check()
 	switch {
-	case desk:
-		pid := desktop.Register(e, Real(cwd), desktop.Remember(logs, cwd))
-		update(M{"projectID": pid, "workspaceRequested": true})
-		e.Progress("转换已选择的消息")
-		e.Check()
-		root, err := os.MkdirTemp("", "EasySession-")
-		Must(err)
-		defer os.RemoveAll(root)
-		root = Real(root)
-		items := Markdown(p.Items, row.S("src"))
-		if len(p.Special) > 0 || w.Mode != "FULL" {
-			outputs.attach(p, folder)
-			desktop.Trace(e, Real(cwd), name, pid, items, p, update)
+	case desk || target == "Codex" && e.Exe != "":
+		pid := ""
+		if desk {
+			pid = desktop.Register(e, Real(cwd), desktop.Remember(logs, cwd))
+			update(M{"projectID": pid, "workspaceRequested": true})
 		} else {
-			stage := adapters.Claude(root+"/.claude/projects", Real(cwd), &Plan{Items: items}, func(string, string) {})
-
-			desktop.Import(e, root, stage, Real(cwd), name, pid, items, update)
+			r["bundledResume"] = true
 		}
+		e.Progress("转换原生会话")
+		e.Check()
+		desktop.Trace(e, Real(cwd), name, pid, p.Items, p, update)
 		cmd = []string{e.Exe, "resume", r.S("id")}
 	case target == "AG App":
 		path := folder + "/start.json"
@@ -252,12 +254,25 @@ func Create(e *Env, q M) M {
 	}
 	e.Progress("核验目标副本")
 	command, _ := adapters.Shell(cwd, cmd...)
-	update(M{"nativeTitle": target == "Codex", "hash": Digest(r.S("path")), "state": state, "command": command})
+	update(M{"nativeTitle": nativeTarget(target), "hash": Digest(r.S("path")), "state": state, "command": command})
 	done = true
 	return r
 }
 func readback(e *Env, p *Plan, cwd, target, path string) {
-	d := adapters.Parse(M{"src": target, "path": path})
+	id := strings.TrimSuffix(filepath.Base(path), ".jsonl")
+	if target == "Claude" {
+		Require(adapters.ClaudeTitle(path, id) == p.Packet.S("title"), "标题回读不一致")
+	}
+	d := adapters.Parse(M{"src": target, "path": path, "id": id})
+	if target == "Claude" {
+		stamps, _ := p.Packet["traceTimes"].(map[int]M)
+		for _, stamp := range stamps {
+			if b := stamp.Obj("compactBefore"); b != nil {
+				w := conversionWindow(d, target)
+				Require(w.Mode == "REUSE" && w.Summary == b.S("summary"), "压缩边界回读不符")
+			}
+		}
+	}
 	var back, actual, want []Item
 	for _, a := range d.Events {
 		if Has(a.Kind, "user", "assistant") {
@@ -274,13 +289,21 @@ func readback(e *Env, p *Plan, cwd, target, path string) {
 	}
 	for i := range p.Items {
 		for _, a := range p.Special[i] {
-			want = append(want, Item{a.S("file"), a.S("value")})
+			want = append(want, Item{a.S("nativeID"), First(a.S("displayOutput"), a.S("value"))})
 		}
 	}
-	for _, a := range packet(e, d, cwd, nil).All("events") {
-		if a.N("resultSeq") > 0 {
-			actual = append(actual, Item{a.S("file"), a.S("value")})
+	calls := map[string]bool{}
+	for _, event := range d.Events {
+		if event.Kind == "call" {
+			calls[event.Ref] = true
+		}
+		if event.Kind == "result" && calls[event.Ref] {
+			actual = append(actual, Item{event.Ref, event.Local})
+			delete(calls, event.Ref)
 		}
 	}
-	Require(slices.Equal(actual[max(0, len(actual)-len(want)):], want), "历史读取配对回读不符")
+	Require(len(actual) == len(want) && len(calls) == 0, "工具配对回读不符")
+	for i, b := range want {
+		Require((b[0] == "" || b[0] == actual[i][0]) && b[1] == actual[i][1], "工具结果回读不符")
+	}
 }

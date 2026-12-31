@@ -116,7 +116,7 @@ func TestTraceServer(t *testing.T) {
 		t.Fatal(w)
 	}
 	Route(p, Decode(`{"events":[2,3,4]}`), "Codex Desktop")
-	restrictDesktop(p, w, "summary", "index")
+	applyBoundary(p, checkpoint.Window{Boundary: 100, Summary: "summary"})
 	receipt = M{}
 	desktop.Trace(e, cwd, "Trace Review", pid, Markdown(p.Items, "AG App"), p, func(x M) { receipt.Merge(x) })
 	if !receipt.B("listed") || receipt.N("visibleTurns") != 1 {
@@ -139,7 +139,7 @@ func TestCheckpointTrace(t *testing.T) {
 	cwd := Real(t.TempDir())
 	p := sampleTrace(t, cwd)
 	Route(p, Decode(`{"events":[2,3,4]}`), "Codex Desktop")
-	restrictDesktop(p, checkpoint.Window{Mode: "REVIEW", Start: 7, Limit: 32768}, "summary", "index")
+	applyBoundary(p, checkpoint.Window{Boundary: 100, Summary: "summary"})
 	stamps := p.Packet["traceTimes"].(map[int]M)
 	if len(p.Special[1]) != 3 || stamps[len(p.Items)].Obj("compactBefore").S("summary") != "summary" || len(p.Items) != 3 {
 		t.Fatal(p.Items)

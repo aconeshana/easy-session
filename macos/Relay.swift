@@ -6,7 +6,7 @@ extension Dictionary where Key == String, Value == Any {
     func s(_ key:String)->String { self[key] as? String ?? "" }
     func number(_ key:String)->Int { self[key] as? Int ?? 0 }
 }
-func run(_ input:Object,report:@escaping(String)->Void) throws -> Any {
+func run(_ input:Object,search:SearchStop?=nil,report:@escaping(String)->Void) throws -> Any {
     let p=Process(), stdin=Pipe(), stdout=Pipe()
     p.executableURL=Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/easysession")
     p.standardInput=stdin
@@ -21,6 +21,7 @@ func run(_ input:Object,report:@escaping(String)->Void) throws -> Any {
     try p.run()
     try stdin.fileHandleForWriting.write(contentsOf:JSONSerialization.data(withJSONObject:input))
     try stdin.fileHandleForWriting.close()
+    search?.attach(p)
     var data=Data(),buffer=Data()
     while true {
         let chunk=stdout.fileHandleForReading.availableData
@@ -129,6 +130,60 @@ func run(_ input:Object,report:@escaping(String)->Void) throws -> Any {
             }
         }
     }
+    private func countsSmoke(_ graph:[Object])->Bool {
+        let sample=Store()
+        let now=Int(Date().timeIntervalSince1970)
+        for source in ["AG App","Codex","Claude","agy"] {
+            for i in 0..<32 {
+                let path=i<25 ? "/Demo/\(i%5)/same" : ""
+                sample.rows.append(["src":source,"uid":source+"/\(i)","cwd":path,"bucket":"active",
+                                    "outside":i>=25 && source=="AG App","mtime":i==0 ? now:1,"title":"item-\(i)"])
+            }
+            for bucket in ["archive","trash"] {
+                sample.rows.append(["src":source,"uid":source+"/"+bucket,"bucket":bucket,"cwd":"/Hidden"])
+            }
+        }
+        sample.rows += [["src":"AG App","uid":"AG App/x","bucket":"active","archiveGroup":true],
+                        ["src":"Codex","uid":"Codex/y","bucket":"active","native":true]]
+        for var child in graph where !child.s("treeParent").isEmpty {
+            child["cwd"]="/Demo/0/same"
+            if child.number("agentDepth")==1 { child["treeParent"]="AG App/0" }
+            sample.rows.append(child)
+        }
+        for source in ["AG App","Codex","Claude","agy"] {
+            sample.go(source)
+            let counts=HarnessCounts(sample.rows,source)
+            let scope=Studio(data:sample).scoped
+            let tree=AgentTree(scope:scope,matches:scope,query:false,expanded:["AG App/0"])
+            guard counts.projects==5,counts.sessions==32,counts.groups.count==6,
+                  counts.groups.reduce(0,{$0+$1.1})==counts.sessions,
+                  tree.nodes.filter({$0.level==0}).count==counts.sessions else{return false}
+            sample.period="近 7 天";sample.query="item-0"
+            guard Studio(data:sample).filtered.count==1,sample.projects(source).reduce(0,{$0+$1.1})==32 else{return false}
+        }
+        sample.rows=[
+            ["src":"Codex","uid":"Codex/1","bucket":"active","codexVisible":true,"native":true],
+            ["src":"Codex","uid":"Codex/2","bucket":"active","native":true],
+            ["src":"AG App","uid":"AG App/3","bucket":"active","archiveGroup":true],
+            ["src":"Claude","uid":"Claude/4","bucket":"archive"],
+            ["src":"Codex","uid":"Codex/5","bucket":"trash","native":true,"codexVisible":true],
+            ["src":"Codex","uid":"Codex/7","bucket":"dismissed","native":true,"codexVisible":true],
+            ["src":"agy","uid":"agy/6","bucket":"dismissed"]]
+        sample.go("归档管理")
+        let archive=Studio(data:sample).filtered
+        let move=BatchPlan(trash:true,rows:archive,scope:[sample.section])
+        let stored:Object=["src":"Claude","id":"fixture","uid":"Claude/fixture","claudeStored":true,"bucket":"trash","vaultToken":"fixture-hash"]
+        let purge=BatchPlan(trash:true,rows:[stored],scope:["废纸篓"])
+        guard purge.claudeCount==1,let items=purge.payload["rows"] as? [Object],items.first?.s("purge")=="purge/fixture",items.first?.s("vaultToken")=="fixture-hash" else{return false}
+        guard archive.count==4,move.syncCount==0,move.eligible.count==2,sample.hasLegacy else{return false}
+        for key in ["Codex","AG App","旧版标记"]{
+            sample.archiveFilter=key
+            if Studio(data:sample).filtered.count != (key=="Codex" ? 3:1){return false}
+        }
+        sample.go("废纸篓")
+        let clear=BatchPlan(trash:true,rows:Studio(data:sample).filtered,scope:[sample.section])
+        return clear.eligible.count==1 && clear.action=="dismiss" && clear.syncCount==0 && clear.payload.yes("localOnly")
+    }
     func smoke() {
         guard let path=ProcessInfo.processInfo.environment["EASYSESSION_TEST_HOME"],
               path.hasPrefix("/"),!FileManager.default.fileExists(atPath:path+"/Library") else {NSApp.terminate(nil);return}
@@ -136,6 +191,28 @@ func run(_ input:Object,report:@escaping(String)->Void) throws -> Any {
         func finish(_ note:String) {
             try? note.write(to:file,atomically:true,encoding:.utf8)
             NSApp.terminate(nil)
+        }
+        if CommandLine.arguments.contains("--workspace-smoke"){
+            request(["op":"library"]){result in
+                guard let rows=(result as? Object)?["rows"] as? [Object],rows.count==6 else{finish("reader failure");return}
+                let store=Store()
+                store.rows=rows
+                for src in ["Claude","Codex","AG App","agy"] {
+                    let inventory=HarnessCounts(rows,src)
+                    guard let repo=inventory.sections.first(where:{$0.linked}),repo.root.scopeName=="Atlas",
+                          repo.count==(src=="Codex" ? 2:1),repo.leaves.count==1 else{finish("catalog failure "+src);return}
+                    store.pick(src,repo.key)
+                    guard Studio(data:store).filtered.count==repo.count,
+                          ProjectScope(source:src,paths:repo.paths).members(rows).count==repo.count else{finish("scope failure");return}
+                    store.pick(src,repo.leaves[0].0)
+                    guard Studio(data:store).filtered.count==repo.count else{finish("leaf failure");return}
+                }
+                guard let multi=rows.first(where:{$0.directory.hasPrefix("multi:")}),multi.s("cwd").isEmpty else{finish("multi failure");return}
+                store.pick("AG App",multi.directory)
+                guard Studio(data:store).filtered.count==1 else{finish("multi selection failure");return}
+                finish("Five entry points + real Git + multi-root OK")
+            }
+            return
         }
         guard MessageSelection.state(total:0,excluded:[]) == .off,
               MessageSelection.state(total:2,excluded:[]) == .on,
@@ -146,7 +223,32 @@ func run(_ input:Object,report:@escaping(String)->Void) throws -> Any {
               MessageSelection.toggled(total:2,excluded:[0,1]).isEmpty else {finish("selection failed");return}
         let events:[Object]=(0..<435).map {["seq":$0,"action":["type":"read"],"eligible":true,"index":1,"userIndex":0,"resultIndex":2]}
         let choices=EventChoices(events:events,target:"Codex Desktop",excluded:[])
+        let scope=ProjectScope(source:"Claude",cwd:"/Demo/A/Trial")
+        let root:Object=["src":"AG App","uid":"AG App/a","cwd":"/Demo","bucket":"active"]
+        let child:Object=["src":"AG App","uid":"AG App/b","cwd":"/Demo","treeParent":"AG App/a","agentDepth":1,"bucket":"active"]
+        let leaf:Object=["src":"AG App","uid":"AG App/c","cwd":"/Demo","treeParent":"AG App/b","agentDepth":2,"bucket":"active"]
+        let graph=[leaf,child,root]
+        let collapsed=AgentTree(scope:graph,matches:graph,query:false,expanded:[])
+        let branch=AgentTree(scope:graph,matches:graph,query:false,expanded:["AG App/a"])
+        let found=AgentTree(scope:graph,matches:[leaf],query:true,expanded:[])
+        let orphan=AgentTree(scope:[leaf],matches:[leaf],query:false,expanded:[])
+        guard collapsed.selectable.count==1,branch.selectable.count==2,found.nodes.map({$0.level})==[0,1,2],
+              found.selectable.map({$0.s("uid")})==["AG App/c"],orphan.selectable.count==1,
+              ProjectScope(source:"AG App",cwd:"/Demo").members(graph).count==3,
+              (["src":"AG App","outside":true] as Object).directory=="独立对话" else{finish("agent grouping failed");return}
+        let fixtures:[Object]=[["src":"Claude","cwd":scope.cwd,"bucket":"active"],["src":"Claude","cwd":"/Demo/B/Trial","bucket":"active"],["src":"Codex","cwd":scope.cwd,"bucket":"active"],["src":"Claude","cwd":scope.cwd,"bucket":"archive"]]
+        guard scope.members(fixtures).count==1,FinderLocation(path:path,directory:true).available,!FinderLocation(path:path,directory:false).available,!FinderLocation(path:path+"/missing",directory:true).available else {finish("scope failed");return}
+        var picked=Set<String>(), anchor:String?
+        let order=["a","b","c","d"]
+        toggleSelection("b",order:order,picked:&picked,anchor:&anchor,range:false)
+        toggleSelection("d",order:order,picked:&picked,anchor:&anchor,range:true)
+        guard picked==["b","c","d"] else {finish("range add failed");return}
+        toggleSelection("c",order:order,picked:&picked,anchor:&anchor,range:false)
+        toggleSelection("a",order:order,picked:&picked,anchor:&anchor,range:true)
+        guard picked==["d"] else {finish("range remove failed");return}
         guard choices.defaults==Set(0..<435),
+              EventChoices(events:events,target:"Claude",excluded:[]).defaults==choices.defaults,
+              EventChoices(events:events,target:"Codex",excluded:[]).defaults==choices.defaults,
               EventChoices(events:events,target:"agy",excluded:[]).defaults.isEmpty,
               [0,1,2].allSatisfy({EventChoices(events:events,target:"Codex Desktop",excluded:[$0]).allowed.isEmpty})
               else{finish("event defaults failed");return}
@@ -167,6 +269,35 @@ func run(_ input:Object,report:@escaping(String)->Void) throws -> Any {
         guard fixture.projects("Codex").count==3,fixture.projects("agy").count==1,fixture.projects("Codex").last?.0=="未归属",fixture.project=="/one/demo",Studio(data:fixture).filtered.count==1 else{finish("project grouping failed");return}
         fixture.project=""
         guard Studio(data:fixture).filtered.map({$0.number("mtime")}) == [3,2,1] else{finish("sort failed");return}
+        let demo:[Object]=[
+            ["src":"Claude","cwd":"/main/lib","bucket":"active"],
+            ["src":"Claude","cwd":"/one/dev","worktreeMain":"/main/lib","bucket":"active"],
+            ["src":"Claude","cwd":"/two/dev","worktreeMain":"/main/lib","bucket":"active"],
+            ["src":"Claude","cwd":"/other/dev","worktreeMain":"/else/lib","bucket":"active"],
+            ["src":"Claude","cwd":"/lost/dev","bucket":"active"],
+            ["src":"Codex","cwd":"/one/dev","worktreeMain":"/main/lib","bucket":"active"]]
+        let inventory=HarnessCounts(demo,"Claude")
+        guard inventory.projects==3,inventory.sessions==5,
+              let group=inventory.sections.first(where:{$0.root=="/main/lib"}),group.linked,group.count==3,
+              ProjectScope(source:"Claude",paths:group.paths).members(demo).count==3,
+              inventory.roots.filter({$0.inProject(group.key)}).count==3,
+              inventory.roots.filter({$0.inProject("/one/dev")}).count==1,
+              Self.needsDesktopRefresh([["ok":true,"desktopChanged":true]]),
+              !Self.needsDesktopRefresh([["ok":false,"desktopChanged":true],["ok":true]]) else{finish("worktree scope failed");return}
+        for source in ["Claude","Codex","AG App","agy"] {
+            let path="/demo/same",prefix="native:sample:"
+            let rows:[Object]=[
+                ["src":source,"cwd":path+"/src","scopeKey":prefix+path,"repositoryKey":prefix+"/demo/main","bucket":"active"],
+                ["src":source,"cwd":path+"/src","scopeKey":"native:other:"+path,"repositoryKey":"native:other:/demo/main","bucket":"active"],
+                ["src":source,"cwd":"","scopeKey":"multi:example","bucket":"active"]]
+            let groups=HarnessCounts(rows,source)
+            guard groups.projects==3,groups.sections.filter({$0.linked}).count==2,
+                rows.filter({$0.inProject("repo:"+prefix+"/demo/main")}).count==1,
+                rows[0].directory.scopePath==path,rows[0].directory.scopeName=="same",
+                ProjectScope(source:source,paths:[prefix+path]).members(rows).count==1,
+                ProjectScope(source:source,paths:["multi:example"]).members(rows).count==1 else{finish("native boundary failed");return}
+        }
+        guard countsSmoke(graph) else {finish("harness counts failed");return}
         DispatchQueue.main.asyncAfter(deadline:.now()+35){finish("Timeout "+self.error)}
         request(["op":"list"]) { all in
             let count=(all as? [Object])?.count ?? 0
@@ -205,54 +336,96 @@ func run(_ input:Object,report:@escaping(String)->Void) throws -> Any {
     @Published var pending=""
     @Published var candidate=Object()
     @Published var feedback=""
+    @Published var settingsOpen=false
+    @Published var removeEmpty=AppTheme.preferences?.object(forKey:"removeEmptyProjects") as? Bool ?? true {
+        didSet {AppTheme.preferences?.set(removeEmpty,forKey:"removeEmptyProjects")}
+    }
+    @Published var refreshSuggested=false
+    @Published var expandedRepos=Set<String>()
+    @Published var syncStatus=""
+    @Published var syncFailures=[String]()
+    func checkArchive(_ row:Object){
+        refreshSuggested=false;syncFailures=[];syncStatus="";feedback=""
+        request(["op":"checkArchive","id":row.s("id")]){result in
+            guard let r=result as? Object, r["archived"] != nil else {self.error="无法核对归档状态";return}
+            let state=r.yes("archived") ? "已归档":"未归档"
+            let project=r.yes("desktopListed") ? " · 服务端已移除，桌面仍登记。请在 Codex 侧栏项目菜单移除项目" : ["present":" · 服务端项目仍在","absent":" · 服务端已移除，桌面待核对","unknown":" · 项目待核对"][r.s("project")] ?? ""
+            self.syncStatus="Codex 数据 · "+state+project
+        }
+    }
+    static func needsDesktopRefresh(_ results:[Object])->Bool {
+        results.allSatisfy{$0.yes("ok")} && results.contains{$0.yes("desktopChanged")}
+    }
+    func reportSync(_ response:Object){
+        let results=response["syncResults"] as? [Object] ?? []
+        refreshSuggested=Self.needsDesktopRefresh(results)
+        syncFailures=results.filter{!$0.yes("ok")}.map{v in
+            let title=rows.first{$0.s("uid")==v.s("uid")}?.displayTitle ?? v.s("uid")
+            let stage=v.yes("nativeVerified") ? "会话已同步，项目待核对 · " : ""
+            return title+" · "+stage+v.s("reason")
+        }
+        guard !results.isEmpty else{syncStatus="";return}
+        let count=results.filter{$0.yes("ok")}.count
+        let removed=results.filter{$0.s("project")=="removed"}.count
+        syncStatus="Codex 数据已核验 "+String(count)+"/"+String(results.count)
+        if results.contains(where:{$0.yes("desktopListed")}){refreshSuggested=false;syncStatus+=" · 服务端已移除，桌面仍登记。请在 Codex 侧栏移除项目"}
+        else if removed>0{syncStatus+=" · 服务端已移除 "+String(removed)+" 个空项目关联 · 桌面待核对"}
+        else if results.contains(where:{$0.s("project")=="kept"}){syncStatus+=" · 已保留项目"}
+        if !syncFailures.isEmpty {syncStatus+=" · 可在会话菜单重试"}
+    }
     @Published var focus=false
     var dirty=false
     var shots=CommandLine.arguments.contains("--gallery")
     var destinations:[String] {tools.filter{$0.yes("target")}.map{$0.s("src")}}
     func load(){
         if shots{return}
-        request(["op":"library"]){value in
+        request(["op":"library","nativeIndex":true]){value in
             guard let snapshot=value as? Object else{return}
+            self.indexUnavailable=snapshot.yes("indexUnavailable")
             self.rows=snapshot["rows"] as? [Object] ?? []
+            if self.project.hasPrefix("repo:"), !HarnessCounts(self.rows,self.section).sections.contains(where:{$0.key==self.project}){self.project=""}
             self.receipts=snapshot["receipts"] as? [Object] ?? []
             self.tools=snapshot["adapters"] as? [Object] ?? []
         }
     }
+    @Published var indexUnavailable=false
+    @Published var archiveFilter="全部"
+    var hasLegacy:Bool {rows.contains{$0.s("bucket")=="archive" && !$0.officialArchive}}
     @Published var expandedSources=Set<String>()
     var savedProjects=[String:String]()
     func projects(_ src:String)->[(String,Int)] {
-        let active=rows.filter{$0.s("src")==src && $0.s("bucket")=="active" && !$0.yes("native")}
-        let paths=Dictionary(grouping:active,by:{$0.directory})
-        return paths.keys.sorted{a,b in
-            if a=="未归属"{return false}
-            if b=="未归属"{return true}
-            return a.localizedStandardCompare(b) == .orderedAscending
-        }.map{($0,paths[$0]!.count)}
+        HarnessCounts(rows,src).groups
     }
     func pick(_ src:String,_ key:String){
         go(src);project=key;savedProjects[src]=key;expandedSources.insert(src)
+        if let parent=HarnessCounts(rows,src).sections.first(where:{$0.linked && ($0.key==key || $0.paths.contains(key))}){
+            expandedRepos.insert(src+parent.key)
+        }
     }
     func go(_ whereTo:String){
         if destinations.contains(section) || section=="AG App" {savedProjects[section]=project}
-        section=whereTo; query="";project="";period="全部时间";feedback="";error=""
+        archiveFilter="全部";section=whereTo; query="";project="";period="全部时间";feedback="";error=""
         if tools.contains(where:{$0.s("src")==whereTo}) {
             expandedSources.insert(whereTo)
-            let keys=projects(whereTo).map{$0.0}
+            let inventory=HarnessCounts(rows,whereTo)
+            let keys=inventory.groups.map{$0.0}+inventory.sections.map{$0.key}
             if let previous=savedProjects[whereTo],keys.contains(previous){project=previous}
         }
     }
     func group(_ r:Object)->Bool {
         let bucket=r.s("bucket")
         if section=="废纸篓" {return bucket=="trash"}
-        if section=="本地归档" {return bucket=="archive"}
+        if section=="归档管理" {
+            if archiveFilter=="旧版标记"{return bucket=="archive" && !r.officialArchive}
+            return r.officialArchive && (archiveFilter=="全部" || r.s("src")==archiveFilter)
+        }
         guard bucket=="active" else{return false}
-        if section=="Codex 归档" {return r.yes("native")}
-        if r.yes("native"){return false}
+        if r.yes("native") || r.yes("archiveGroup"){return false}
         if section=="收藏" {return r.number("star")==1}
         return section=="工作台" || section==r.s("src")
     }
     func quick(_ text:String,_ src:String)->[Object] {
-        Array(rows.lazy.filter{r in r.s("bucket")=="active" && !r.yes("native") && (src=="" || src==r.s("src")) && r.matches(text)}.prefix(6))
+        Array(rows.lazy.filter{r in r.activeRoot && (src=="" || src==r.s("src")) && r.matches(text)}.prefix(6))
     }
     func select(_ r:Object,_ destination:String="", initial:ListPreview? = nil){
         guard !busy,!panel else{return}
@@ -269,7 +442,16 @@ func run(_ input:Object,report:@escaping(String)->Void) throws -> Any {
             loadHistory()
             return
         }
-        request(["op":"preview","row":r]){self.plan=$0 as? Object ?? [:];self.desktop=self.plan.yes("desktop")}
+        request(["op":"preview","row":r]){ value in
+            let incoming=value as? Object ?? [:]
+            if (incoming["timeline"] as? [Object])?.isEmpty == true {
+                self.step=0
+                self.loadHistory()
+                return
+            }
+            self.plan=incoming
+            self.desktop=self.plan.yes("desktop")
+        }
     }
     func showReceipt(_ r:Object){
         resetSummary();plan=[:];revised=[:];openedThread="";confirmedThread="";receipt=r;command="";error="";step=4;panel=true
@@ -283,14 +465,47 @@ func run(_ input:Object,report:@escaping(String)->Void) throws -> Any {
         request(["op":"sourcePreview","row":r]){self.command=($0 as? Object)?.s("command") ?? ""}
     }
     func organize(_ r:Object,_ action:String,_ confirmed:Bool=false){
-        if ["trash","nativeArchive","nativeRestore"].contains(action) && !confirmed {
+        let native=["codexArchive","codexRestore"].contains(action)
+        let sync=native || (action=="trash" && r.syncTrash) || ["repairArchive","repairRestore"].contains(action)
+        if (sync || ["trash","syncClaude","deleteCodexArchive","restore"].contains(action)) && !confirmed {
             candidate=r;pending=action;return
         }
-        request(["op":"organize","action":action,"row":r,"confirm":confirmed ? r.s("uid"):""]){value in
-            if action.hasPrefix("native"){self.load();return}
+        var item=r
+        item["syncCodex"]=sync
+        let move=r.s("src")=="Claude" && (["trash","syncClaude"].contains(action) || (action=="restore" && r.yes("claudeStored")))
+        item["moveClaude"]=move
+        if action != "star" {syncStatus="";syncFailures=[];feedback=""}
+        if action=="deleteCodexArchive" {
+            guard confirmed,r.officialArchive,r.s("src")=="Codex",!r.yes("indexOnly") else{return}
+            request(["op":action,"row":r,"confirm":"delete-archived/"+r.s("id")]){response in
+                let result=response as? Object ?? [:]
+                self.refreshSuggested=result.yes("deleted") && result.yes("desktopChanged")
+                self.syncStatus=result.yes("deleted") ? "已从 Codex 永久删除 1 条归档":"结果未确认，请核对 Codex 归档"
+                self.load()
+            }
+            return
+        }
+        if native {
+            item["confirm"]=r.s("uid")
+            request(["op":"codexOrganize","restoreLocal":action=="codexRestore","action":action,"rows":[item],"count":1,"confirm":action,"removeEmpty":removeEmpty]){response in
+                self.reportSync(response as? Object ?? [:])
+                self.load()
+            }
+            return
+        }
+        request(["op":"organize","action":action,"row":item,"removeEmpty":removeEmpty,"confirm":confirmed ? r.s("uid"):""]){value in
+            if move {self.feedback=action=="restore" ? "已还原到 Claude Code":"已移出 Claude Code";self.load();return}
+            if sync,let response=value as? Object {
+                self.feedback=action=="trash" ? "已移入废纸篓":""
+                self.reportSync(response)
+                self.load()
+                return
+            }
             if let i=self.rows.firstIndex(where:{$0.s("uid")==r.s("uid")}),let updated=value as? Object{
                 self.rows[i]=updated
-                self.feedback=["archive":"已归档到本机","restore":"已恢复到会话库","trash":"已移入本地废纸篓"][action] ?? ""
+                // Re-resolve children when a parent leaves or rejoins its section.
+                if r.s("src")=="AG App" && r.s("bucket") != updated.s("bucket") {self.load()}
+                self.feedback=["restore":"已恢复显示","trash":"已移入废纸篓"][action] ?? ""
             }
         }
     }
@@ -327,14 +542,93 @@ func run(_ input:Object,report:@escaping(String)->Void) throws -> Any {
 }
 extension Dictionary where Key==String,Value==Any {
     func yes(_ k:String)->Bool { self[k] as? Bool ?? false }
+    var activeRoot:Bool {
+        s("bucket")=="active" && !yes("native") && !yes("archiveGroup") && s("treeParent").isEmpty
+    }
+    var repository:String {
+        if !s("repositoryKey").isEmpty{return s("repositoryKey")}
+        let main=s("worktreeMain")
+        return directory.hasPrefix("/") && main.hasPrefix("/") ? main:directory
+    }
+    func inProject(_ key:String)->Bool {
+        key.isEmpty || (key.hasPrefix("repo:") ? repository==String(key.dropFirst(5)):directory==key)
+    }
+    var officialArchive:Bool {
+        (s("src")=="Codex" && yes("native") && yes("codexVisible")) || (s("src")=="AG App" && yes("archiveGroup"))
+    }
+    var canArchive:Bool {s("src")=="Codex" && yes("codexVisible") && !yes("native") && s("bucket")=="active"}
+    var syncTrash:Bool {codexCopy && !yes("native") && s("bucket")=="active"}
+    var codexCopy:Bool {s("src")=="Codex" && yes("owned")}
     var directory:String {
+        if s("src")=="AG App" && yes("outside"){return "独立对话"}
+        if !s("scopeKey").isEmpty{return s("scopeKey")}
         let value=s("cwd")
-        return value.hasPrefix("/") ? (value as NSString).standardizingPath:"未归属"
+        return value.hasPrefix("/") ? value:"未归属"
     }
     func matches(_ q:String)->Bool {q.isEmpty || ["title","id","cwd","source","target","src","agyID","key","recap"].contains{s($0).localizedCaseInsensitiveContains(q)}}
-    var displayTitle:String { !yes("stale") && !s("shortTitle").isEmpty ? s("shortTitle"):s("title") }
-    var folder:String {s("cwd").isEmpty ? "未识别项目":URL(fileURLWithPath:s("cwd")).lastPathComponent}
+    var displayTitle:String { if number("agentDepth")>0 && !s("agentName").isEmpty && s("title")==s("id"){return s("agentName")};return !yes("stale") && !s("shortTitle").isEmpty ? s("shortTitle"):s("title") }
+    var folder:String {yes("outside") ? "独立对话":directory.hasPrefix("multi:") ? directory.scopeName:s("cwd").isEmpty ? "未识别项目":URL(fileURLWithPath:s("cwd")).lastPathComponent}
     var date:Date {Date(timeIntervalSince1970:Double(number("mtime")))}
+}
+// Navigation totals never depend on the current search, date range or expanded rows.
+extension String {
+    var scopeParts:[Substring] {split(separator:":",maxSplits:2,omittingEmptySubsequences:false)}
+    var isScope:Bool {hasPrefix("/") || hasPrefix("native:") || hasPrefix("multi:")}
+    var scopePath:String {
+        if hasPrefix("repo:"){return String(dropFirst(5)).scopePath}
+        if hasPrefix("native:") && scopeParts.count==3{return String(scopeParts[2])}
+        return self
+    }
+    var scopeName:String {
+        if hasPrefix("multi:"){return "多根项目 · "+String(dropFirst(6).prefix(6))}
+        return (scopePath as NSString).lastPathComponent
+    }
+    var scopeDetail:String {
+        if hasPrefix("repo:"){return String(dropFirst(5)).scopeDetail}
+        if hasPrefix("multi:"){return scopeName}
+        return scopePath+(hasPrefix("native:") ? " · "+String(dropFirst(7).prefix(6)):"")
+    }
+}
+struct RepoSection {
+    let root:String
+    let linked:Bool
+    let leaves:[(String,Int)]
+    let orca:Set<String>
+    var key:String {linked ? "repo:"+root:root}
+    var paths:Set<String>{Set(leaves.map{$0.0})}
+    var count:Int {leaves.reduce(0){$0+$1.1}}
+}
+struct HarnessCounts {
+    let roots:[Object]
+    let groups:[(String,Int)]
+    var sessions:Int {roots.count}
+    var sections:[RepoSection] {
+        let byPath=Dictionary(grouping:roots,by:{$0.directory})
+        let grouped=Dictionary(grouping:groups,by:{byPath[$0.0]?.first?.repository ?? $0.0})
+        return grouped.keys.sorted{
+            if $0.isScope != $1.isScope {return $0.isScope}
+            if $0.scopePath != $1.scopePath{return $0.scopePath.localizedStandardCompare($1.scopePath) == .orderedAscending}
+            return $0.localizedStandardCompare($1) == .orderedAscending
+        }.map{ root in
+            let leaves=grouped[root] ?? []
+            let orca=Set(leaves.compactMap{item in
+                byPath[item.0]?.contains(where:{$0.yes("orcaWorkspace")})==true ? item.0:nil
+            })
+            let ordered=leaves.filter{$0.0==root}+leaves.filter{$0.0 != root}
+            return RepoSection(root:root,linked:leaves.contains{$0.0 != root},leaves:ordered,orca:orca)
+        }
+    }
+    var projects:Int {sections.filter{$0.root.isScope}.count}
+
+    init(_ rows:[Object],_ src:String){
+        roots=rows.filter{$0.s("src")==src && $0.activeRoot}
+        let paths=Dictionary(grouping:roots,by:{$0.directory})
+        groups=paths.keys.sorted{a,b in
+            if a=="未归属"{return false}
+            if b=="未归属"{return true}
+            return a.localizedStandardCompare(b) == .orderedAscending
+        }.map{($0,paths[$0]!.count)}
+    }
 }
 struct Inspector:View {
     @ObservedObject var data:Store
@@ -533,7 +827,7 @@ struct Inspector:View {
     }
     @ViewBuilder func management(_ r:Object)->some View {
                 if r.number("eventCount")>0 {
-                    Label("历史事件 \(r.number("eventCount")) 项   ·   结构化工具 \(r.number("nativePairs")) 组   ·   其余为文字引用",systemImage:"list.bullet.rectangle")
+                    Label("历史事件 \(r.number("eventCount")) 项   ·   结构化工具 \(r.number("nativePairs")) 组   ·   其余见本地索引",systemImage:"list.bullet.rectangle")
                     Button("查看本地事件记录"){
                         if let id=UUID(uuidString:r.s("key")){NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath:NSHomeDirectory()+"/Library/Application Support/SessionRelay/"+id.uuidString.lowercased()+"/events.json")])}
                     }
@@ -584,12 +878,15 @@ struct Inspector:View {
                     }
 
                     Divider()
-                    Button("撤回未变化的副本",role:.destructive){withdraw=true}.alert("撤回此副本？",isPresented:$withdraw){
-                        Button("取消",role:.cancel){}
-                        Button("撤回",role:.destructive){data.request(["op":"undo","key":r.s("key")]){_ in data.panel=false;data.go("迁移记录");data.load()}}
-                    } message:{Text("请先关闭目标会话。Codex 将归档，其他副本移入本机收据目录。")}
+                    Button("撤回未变化的副本",role:.destructive){withdraw=true}.popover(isPresented:$withdraw,arrowEdge:.top){
+                        CompactConfirm(title:"撤回此副本",detail:"请先关闭目标会话。Codex 将归档，其他副本移入本机收据目录。",action:"撤回",danger:true,cancel:{withdraw=false}){
+                            withdraw=false
+                            guard !data.shots else{return}
+                            data.request(["op":"undo","key":r.s("key")]){_ in data.panel=false;data.go("迁移记录");data.load()}
+                        }
+                    }
                 }
-                if data.rows.contains(where:{$0.s("src")=="Codex" && $0.s("id")==r.s("id") && $0.yes("native")}) {Label("副本已归档，请在 Codex 归档中恢复。",systemImage:"archivebox")}
+                if data.rows.contains(where:{$0.s("src")=="Codex" && $0.s("id")==r.s("id") && $0.yes("native")}) {Label("副本已归档，请在归档管理中核对。",systemImage:"archivebox")}
                 if !r.s("manifest").isEmpty {
                     Button("本地索引 · "+r.s("checkpointMode")+" · "+String(r.number("historyCount"))+" 条记录"){NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath:r.s("manifest"))])}
                 }

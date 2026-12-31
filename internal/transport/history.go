@@ -25,5 +25,10 @@ func history(e *Env, row, q M) M {
 		delete(t, "tools")
 		delete(t, "files")
 	}
-	return M{"historyVersion": version, "timeline": turns}
+	result := M{"historyVersion": version, "timeline": turns}
+	if len(turns) == 0 {
+		result["unanchored"] = adapters.Unanchored(row, e.Check)
+		Require(version == recap.Version(row), "源已变化，请刷新")
+	}
+	return result
 }
