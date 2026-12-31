@@ -431,7 +431,7 @@ struct Studio:View {
               zip(chosen,plan.rows).allSatisfy({a,b in
                   a.s("uid")==b.s("uid") && a.number("rev")==b.number("rev") && a.s("bucket")==b.s("bucket")
               }) else {resetBatch();data.error="筛选或会话状态已变化，请重新选择";return}
-        data.feedback=""
+        data.clearNotice()
         var payload=plan.payload
         payload["removeEmpty"]=data.removeEmpty
         data.request(payload){result in
@@ -517,7 +517,7 @@ struct Studio:View {
                 if !data.syncStatus.isEmpty {SyncNotice(data:data)}
                 if logs {logList} else {sessions}
             }.padding(.horizontal,26).padding(.top,22).padding(.bottom,10).frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
-        }.background(Stone.canvas).frame(minWidth:980,minHeight:690).disabled(data.busy)
+        }.background(Stone.canvas).frame(minWidth:980,minHeight:690).disabled(data.busy || data.restartingCodex)
         .task(id:searchKey){await findContent()}
         .onChange(of:batchScope){_,_ in pageSize=60;data.pending="";resetBatch()}
         .onChange(of:data.panel){_,open in if open {resetBatch()}}
@@ -617,7 +617,7 @@ struct Studio:View {
                 Text("Antigravity App").tag("AG App")
                 if data.hasLegacy {Text("旧版标记").tag("旧版标记")}
             }.labelsHidden().pickerStyle(.segmented).fixedSize().disabled(selecting)
-             .onChange(of:data.archiveFilter){_,_ in data.project=""}
+             .onChange(of:data.archiveFilter){_,_ in data.clearNotice();data.project=""}
             if data.indexUnavailable {Text("Codex 列表不可用").foregroundStyle(Stone.waiting)}
             else if data.archiveFilter=="旧版标记"{Text("仅本地，可恢复显示").foregroundStyle(Stone.muted)}
             else if data.archiveFilter=="AG App"{Text("原生归档只读").foregroundStyle(Stone.muted)}
@@ -672,11 +672,11 @@ struct Studio:View {
                 }
                 if !selecting {
                 Menu{
-                    Button("所有项目"){data.project=""}
+                    Button("所有项目"){data.clearNotice();data.project=""}
                     ForEach(HarnessCounts(data.rows,data.section).sections.filter{$0.linked},id:\.key){repo in
                         Button(repo.root.scopeDetail+" · 全部工作区"){data.pick(data.section,repo.key)}
                     }
-                    ForEach(projects,id:\.self){p in Button(p.scopeDetail){data.project=p; if let repo=HarnessCounts(data.rows,data.section).sections.first(where:{$0.linked && $0.paths.contains(p)}){data.expandedRepos.insert(data.section+repo.key)}}}
+                    ForEach(projects,id:\.self){p in Button(p.scopeDetail){data.clearNotice();data.project=p; if let repo=HarnessCounts(data.rows,data.section).sections.first(where:{$0.linked && $0.paths.contains(p)}){data.expandedRepos.insert(data.section+repo.key)}}}
                 }label:{Label(data.project.isEmpty ? "所有项目":data.project.scopeName,systemImage:"folder")}.menuStyle(.borderlessButton).padding(.horizontal,9).padding(.vertical,5).frost(8).frame(maxWidth:190)
                 Picker("",selection:$data.period){ForEach(["全部时间","近 7 天","近 30 天"],id:\.self){Text($0)}}.labelsHidden().pickerStyle(.menu).buttonStyle(.borderless).frame(width:105)
                 }
@@ -909,7 +909,7 @@ struct Quick:View {
                 self.capture(self.window.contentView!,"Worktree")
                 self.data.theme = .light
                 self.data.pick("Codex","")
-                self.data.reportSync(["syncResults":[["ok":true,"desktopChanged":true] as Object]])
+                self.data.reportSync(["syncResults":[["uid":"0","ok":true,"desktopChanged":true,"desktopListed":true,"project":"removed"] as Object]])
             }
             DispatchQueue.main.asyncAfter(deadline:.now()+3.9){
                 self.capture(self.window.contentView!,"Refresh")
