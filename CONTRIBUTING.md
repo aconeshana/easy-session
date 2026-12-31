@@ -26,3 +26,10 @@
 ### 本机界面验收
 
 先跑 Go 测试与 smoke.sh，只在需要交互验收时运行一次 `bash qa.sh --run`。沿用同一个专用测试 App（EasyBatchFixture25，名称中的 25 固定不变），不要按版本另建应用身份。每次运行都在用户 Library 的 Application Support/EasySession-QA/runs 下生成新合成目录，build.txt 记录版本、提交与构建文件哈希。只准备数据可用 `bash qa.sh --prepare`。如已有本机 QA 安装位置，fixture-root 文件可指定其父目录。更新签名后若系统再次要求授权，按实际提示确认。不要用测试应用操作真实会话、调用模型或打开外部客户端。
+
+### 版本与发布
+
+- 版本遵循 SemVer。每次从已合并的 main 提交打带注释的 Git 标签。Nightly 用 `vX.Y.Z-nightly.YYYYMMDD.n`，其中 X.Y.Z 是下一目标版本，日期按 UTC，同一目标版本同日的 n 从 1 递增。例 `v4.1.0-nightly.20261231.1`。
+- 候选版用 `vX.Y.Z-rc.n`，n 从 1 递增。正式版用 `vX.Y.Z`，从通过验收的 main 提交中选择。标签发布后不可移动或覆盖，修正时使用新版本或下一个可用序号。
+- 发布说明对比上一对应标签与目标提交，列出功能、验证范围、已知限制和待验收项。正式发布前逐项确认纳入的功能。打标签与发布 GitHub Release、上传安装包分开操作。
+- macOS 的 CFBundleVersion 是递增的构建编号，与 SemVer 分开记录。例如 Build 36 对应上述首个 Nightly，末尾的 1 表示当天序号。
