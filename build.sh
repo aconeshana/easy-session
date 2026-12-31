@@ -19,13 +19,13 @@ cat > "$app/Contents/Info.plist" <<'EOF'
 <key>CFBundleExecutable</key><string>EasySession</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>4.1.0</string>
-<key>CFBundleVersion</key><string>21</string>
+<key>CFBundleVersion</key><string>36</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 EOF
 export CGO_ENABLED=1 GOARCH=arm64 MACOSX_DEPLOYMENT_TARGET=14.0
-go build -trimpath -buildvcs=false -mod=readonly -o "$app/Contents/Helpers/easysession" ./cmd/easysession
+go build -tags sqlite_fts5 -trimpath -buildvcs=false -mod=readonly -o "$app/Contents/Helpers/easysession" ./cmd/easysession
 codesign --force --sign - "$app/Contents/Helpers/easysession"
 cp LICENSE "$app/Contents/Resources/LICENSE"
 notices="$app/Contents/Resources/ThirdPartyNotices.txt"
@@ -53,6 +53,6 @@ cat "$go_license" >> "$notices"
 mkdir -p lab/AppIcon.iconset
 swift macos/Icon.swift
 iconutil -c icns lab/AppIcon.iconset -o "$app/Contents/Resources/AppIcon.icns"
-swiftc -target arm64-apple-macosx14.0 -parse-as-library macos/Relay.swift macos/Studio.swift macos/ListPreview.swift macos/Journey.swift macos/History.swift macos/HistoryLoader.swift macos/EventPanel.swift macos/SummaryStep.swift macos/Theme.swift -o "$app/Contents/MacOS/EasySession"
+swiftc -target arm64-apple-macosx14.0 -parse-as-library macos/Restart.swift macos/Batch.swift macos/Relay.swift macos/Studio.swift macos/ListPreview.swift macos/Journey.swift macos/History.swift macos/HistoryLoader.swift macos/EventPanel.swift macos/SummaryStep.swift macos/Theme.swift -o "$app/Contents/MacOS/EasySession"
 codesign --force --sign - "$app"
 codesign --verify --deep --strict "$app"

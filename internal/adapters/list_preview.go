@@ -88,7 +88,12 @@ func ListPreview(row M) M {
 		return nil
 	}
 	valid := true
+	var activity bool
 	err := scanLines(path, func(_ int, line []byte) bool {
+		if Has(src, "AG App", "agy") && !activity && (bytes.Contains(line, []byte("PLANNER_RESPONSE")) || bytes.Contains(line, []byte("GENERIC")) || bytes.Contains(line, []byte("TOOL_RESULT"))) {
+			var kind struct{ Type string }
+			activity = json.Unmarshal(line, &kind) == nil && Has(kind.Type, "PLANNER_RESPONSE", "GENERIC", "TOOL_RESULT")
+		}
 		// Validate unrelated records without allocating their potentially
 		// large tool outputs. Escaped JSON labels need a full decode.
 		if !bytes.Contains(line, []byte(`"user"`)) && !bytes.Contains(line, []byte(`"user_message"`)) &&
@@ -118,6 +123,9 @@ func ListPreview(row M) M {
 	}
 	messages := streams.selected()
 	if messages.count == 0 {
+		if activity {
+			return M{"turns": 0, "readOnly": true}
+		}
 		return nil
 	}
 	return M{"turns": messages.count, "lastInput": Clean(messages.last)}

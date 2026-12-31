@@ -57,6 +57,7 @@ extension Store {
                 return
             }
             self.plan["timeline"] = result["timeline"]
+            self.plan["unanchored"] = result["unanchored"]
             self.plan["historyVersion"] = result["historyVersion"]
             self.step = 0
         }

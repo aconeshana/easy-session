@@ -7,6 +7,9 @@ import (
 )
 
 func codex(p *Parser, x M) {
+	if x.Obj("metadata")["retained_source"] != nil {
+		return
+	}
 	b := x.Obj("payload")
 	switch x.S("type") {
 	case "compacted":
@@ -21,6 +24,16 @@ func codex(p *Parser, x M) {
 	}
 	switch b.S("type") {
 	case "message":
+		if b.S("role") == "user" && !x.Obj("metadata").B("client_authored") && skillEnvelope(b) {
+			s := b.S("content")
+			if parts := b.All("content"); len(parts) > 0 {
+				s = parts[0].S("text")
+			}
+			_, rest, _ := strings.Cut(s, "<name>")
+			name, _, _ := strings.Cut(rest, "</name>")
+			p.Add("skill", strings.TrimSpace(name))
+			return
+		}
 		if Has(b.S("role"), "assistant", "user") {
 			p.blocks(b, b.S("role"))
 		} else {

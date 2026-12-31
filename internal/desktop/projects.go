@@ -127,7 +127,7 @@ func listedThread(c RPC, id, pid string) M {
 }
 func Verify(c RPC, id, cwd, pid string, expected []Item) M {
 	t := Inspect(c, id, cwd)
-	ok := t.S("projectId") == pid && Listed(c, id, pid)
+	ok := pid != "" && t.S("projectId") == pid && Listed(c, id, pid)
 	turns := c.Call("thread/read", M{"threadId": id, "includeTurns": true}).Obj("thread").All("turns")
 	var items []Item
 	for _, turn := range turns {
@@ -144,7 +144,7 @@ func Verify(c RPC, id, cwd, pid string, expected []Item) M {
 			}
 		}
 	}
-	Require(ok && len(turns) > 0, "项目或历史仍不可见，请核查收据")
+	Require((pid == "" || ok) && len(turns) > 0, "项目或历史仍不可见，请核查收据")
 	Require(slices.Equal(items[:min(len(items), len(expected))], expected), "历史角色、顺序或正文不一致")
 	return M{"projectID": pid, "listed": ok, "visibleTurns": len(turns), "path": t.S("path")}
 }

@@ -5,6 +5,7 @@ struct EventChoices {
     let target:String
     let excluded:Set<Int>
     func available(_ a:Object)->Bool{
+        if ["Claude","Codex","Codex Desktop"].contains(target) && !structured(a){return false}
         guard a.yes("eligible"), !excluded.contains(a.number("index")) else{return false}
         for field in ["userIndex","resultIndex"] where a[field] != nil {
             if a.number(field)<0 || excluded.contains(a.number(field)){return false}
@@ -12,8 +13,7 @@ struct EventChoices {
         return true
     }
     func structured(_ a:Object)->Bool{
-        if target=="Codex Desktop" {return a["action"] as? Object != nil}
-        return ["Claude","Codex"].contains(target) && a.yes("native")
+        return ["Claude","Codex","Codex Desktop"].contains(target) && a["action"] as? Object != nil
     }
     var allowed:[Object]{events.filter(available)}
     var defaults:Set<Int>{
@@ -21,6 +21,7 @@ struct EventChoices {
     }
     var reason:String{
         if events.isEmpty{return "未识别到工具、附件或公开摘要"}
+        if allowed.isEmpty && ["Claude","Codex","Codex Desktop"].contains(target){return "没有可安全转换的已选配对 · 其余留在本机"}
         if allowed.isEmpty{return events.contains(where:{$0.yes("eligible")}) ? "所属消息未保留或不在预览范围内":"缺少对应消息、有效引用或配对信息"}
         if defaults.isEmpty{return "此目标仅支持这些事件的文字引用，可手动勾选"}
         return ""
@@ -69,13 +70,13 @@ struct EventPanel:View {
                     ForEach((page*pageSize)..<min(events.count,(page+1)*pageSize),id:\.self){n in card(events[events.count-1-n])}
                 }.padding(.trailing,6)
             }.id(page)
-            Label(target=="Codex Desktop" ? "默认勾选全部可靠轨迹。桌面历史显示所选轨迹的安全结果，敏感或超长内容保留本地引用。不重放命令。" : "默认勾选全部可配对读取。仅保留安全数值和引用，不重放命令。",systemImage:"lock.shield").font(.caption).foregroundStyle(Stone.muted)
+            Label(["agy","AG App"].contains(target) ? "仅转交选中事件的文字引用，不重放命令。" : "默认保留可靠配对。敏感或超长结果仅显示本地引用，命令不重放。",systemImage:"lock.shield").font(.caption).foregroundStyle(Stone.muted)
         }.padding(22).frame(width:650,height:485).background(Stone.canvas).buttonStyle(StoneButton()).tint(accent)
     }
     func card(_ a:Object)->some View {
         let key=a.number("seq")
         let enabled=choices.available(a)
-        let trace=target=="Codex Desktop" && a["action"] != nil
+        let trace=choices.structured(a)
         let native=enabled && a.yes("native") && ["Codex","Claude"].contains(target)
         let selected=data.eventIDs.contains(key)
         return HStack(alignment:.top,spacing:12){
@@ -88,7 +89,7 @@ struct EventPanel:View {
                     Spacer()
                     Text(enabled ? (trace ? "原生轨迹" : (native ? "结构化读取":"文字引用")):"仅本机").font(.caption.bold()).foregroundStyle(enabled ? accent:Color.secondary)
                 }.foregroundStyle(Stone.muted)
-                Text(verbatim:target=="Codex Desktop" && a["action"] != nil ? a.s("label").replacingOccurrences(of:"结果正文省略",with:"安全结果或本地引用") : a.s("label")).font(.callout).textSelection(.enabled)
+                Text(verbatim:trace ? a.s("label").replacingOccurrences(of:"结果正文省略",with:"安全结果或本地引用") : a.s("label")).font(.callout).textSelection(.enabled)
                 if let args=a["args"] as? Object,!args.isEmpty {
                     Text(args.keys.sorted().map{$0+"="+String(args.number($0))}.joined(separator:"   ")).font(.caption.monospaced())
                 }

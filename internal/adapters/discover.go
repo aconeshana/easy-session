@@ -7,6 +7,7 @@ import (
 	"github.com/aconeshana/easy-session/internal/store"
 	"io/fs"
 	"net/url"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -15,14 +16,22 @@ import (
 type Emit func(src, path, id, cwd, title string)
 type Discover func(*Env, Emit)
 
-func meta(p, q string) map[string][2]string {
+func meta(p, q string, args ...any) map[string][2]string {
 	m := map[string][2]string{}
 	if !Regular(p) {
 		return m
 	}
 	db := store.DB(p, true)
 	defer db.Close()
-	rows, e := db.Query(q)
+	if len(args) > 0 {
+		var exists int
+		if db.QueryRow("select count(*) from pragma_table_info('conversation_summaries') where name='app_data_dir'").Scan(&exists) == nil && exists > 0 {
+			q += " where app_data_dir=?"
+		} else {
+			args = nil
+		}
+	}
+	rows, e := db.Query(q, args...)
 	if e != nil {
 		return m
 	}
@@ -77,6 +86,31 @@ func discoverCodex(env *Env, add Emit) {
 		})
 	}
 }
+
+// Claude appends title changes. Bound the tail scan even for large files.
+func ClaudeTitle(path, id string) string {
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return ""
+	}
+	buf := make([]byte, 65536)
+	n, _ := f.ReadAt(buf, max(0, info.Size()-int64(len(buf))))
+	lines := strings.Split(string(buf[:n]), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		if strings.Contains(lines[i], "custom-title") {
+			m := Decode(lines[i])
+			if m.S("type") == "custom-title" && m.S("sessionId") == id {
+				return Clean(m.S("customTitle"))
+			}
+		}
+	}
+	return ""
+}
 func discoverClaude(env *Env, add Emit) {
 	files, _ := filepath.Glob(env.Home + "/.claude/projects/*/*.jsonl")
 	for _, p := range files {
@@ -86,7 +120,7 @@ func discoverClaude(env *Env, add Emit) {
 		var cwd, title string
 		_ = Lines(p, func(i int, x M) bool {
 			cwd = First(cwd, x.S("cwd"))
-			if title == "" && x.S("type") == "user" && !x.B("isMeta") && !x.B("isSidechain") {
+			if title == "" && x.S("type") == "user" && !x.B("isCompactSummary") && !x.B("isMeta") && !x.B("isSidechain") {
 				m := x.Obj("message")
 				title = m.S("content")
 				for _, v := range m.All("content") {
@@ -98,13 +132,14 @@ func discoverClaude(env *Env, add Emit) {
 			}
 			return i < 60 && (cwd == "" || title == "")
 		})
-		add("Claude", p, strings.TrimSuffix(filepath.Base(p), ".jsonl"), cwd, Cut(title, 256))
+		id := strings.TrimSuffix(filepath.Base(p), ".jsonl")
+		add("Claude", p, id, cwd, First(ClaudeTitle(p, id), Cut(title, 256)))
 	}
 }
 func antigravity(src, dir string) Discover {
 	return func(env *Env, add Emit) {
 		root := env.Home + "/.gemini/" + dir
-		data := meta(root+"/conversation_summaries.db", "select conversation_id,workspace_uris,title from conversation_summaries")
+		data := meta(root+"/conversation_summaries.db", "select conversation_id,workspace_uris,title from conversation_summaries", dir)
 		dirs, _ := filepath.Glob(root + "/brain/*/.system_generated/logs")
 		for _, d := range dirs {
 			p := d + "/transcript_full.jsonl"
@@ -132,7 +167,18 @@ func singleWorkspace(raw string) string {
 			return ""
 		}
 		if dir != "" && dir != u.Path {
-			return ""
+			// macOS /var aliases /private/var even after a temporary workspace is gone.
+			// Preserve single paths and never collapse arbitrary symlinks or dot segments.
+			a, b := dir, u.Path
+			if strings.HasPrefix(a, "/private/") {
+				a, b = b, a
+			}
+			link, err := os.Readlink("/var")
+			if err != nil || (link != "private/var" && link != "/private/var") || !strings.HasPrefix(a, "/var/") || filepath.Clean(a) != a || "/private"+a != b {
+				return ""
+			}
+			dir = b
+			continue
 		}
 		dir = u.Path
 	}

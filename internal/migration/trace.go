@@ -30,8 +30,18 @@ func tracePreview(row M, d Doc, p *Plan, outputs traceOutputs) {
 	var numbered bool
 	flush := func() {
 		if len(batch) > 0 && len(batch) == len(results) {
+			// IDs take precedence over completion order for parallel calls.
+			ordered := make([]M, len(batch))
 			for i, v := range batch {
 				r := results[i]
+				if v.S("ref") != "" && v.N("resultSeq") > 0 {
+					j := d.Events[v.N("resultSeq")].Line - (lastResult - len(results) + 1)
+					if j < 0 || j >= len(results) {
+						return
+					}
+					r = results[j]
+				}
+				ordered[i] = r
 				if !v.B("eligible") || v.S("parent") != "" || r.S("parent_tool_call_id") != "" || r.S("parent_tool_use_id") != "" {
 					return
 				}
@@ -47,11 +57,19 @@ func tracePreview(row M, d Doc, p *Plan, outputs traceOutputs) {
 				}
 			}
 			for i, v := range batch {
-				attachAction(row.S("cwd"), d.Events[v.N("seq")], v, results[i], calls[i].Obj("args"))
-				if outputs != nil && Has(results[i].S("status"), "DONE", "ERROR", "FAILED") {
+				r := ordered[i]
+				attachAction(row.S("cwd"), d.Events[v.N("seq")], v, r, calls[i].Obj("args"))
+				if v.S("completed") == "" {
+					v["completed"] = validStamp(First(r.S("created_at"), r.S("timestamp")))
+				}
+				if outputs != nil && Has(r.S("status"), "DONE", "ERROR", "FAILED") {
 					seq := v.N("seq")
-					out := captureResult(results[i], lastResult-len(results)+1+i)
-					out.failed = results[i].S("status") != "DONE" || results[i].N("exit_code") != 0
+					line := lastResult - len(results) + 1 + i
+					if v.N("resultSeq") > 0 {
+						line = d.Events[v.N("resultSeq")].Line
+					}
+					out := captureResult(r, line)
+					out.failed = r.S("status") != "DONE" || r.N("exit_code") != 0
 					outputs[seq] = out
 				}
 			}
@@ -76,7 +94,7 @@ func tracePreview(row M, d Doc, p *Plan, outputs traceOutputs) {
 			}
 			stamps[i] = M{"round": round, "time": stamp, "final": k == "PLANNER_RESPONSE" && x.S("status") == "DONE" && len(x.All("tool_calls")) == 0}
 		}
-		if k == "PLANNER_RESPONSE" && len(byLine[line]) > 0 && len(byLine[line]) == len(x.All("tool_calls")) {
+		if k == "PLANNER_RESPONSE" && Has(x.S("status"), "", "DONE") && len(byLine[line]) > 0 && len(byLine[line]) == len(x.All("tool_calls")) {
 			step = x.N("step_index")
 			numbered = numberedStep(x, step)
 			batch = byLine[line]
