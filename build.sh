@@ -19,7 +19,7 @@ cat > "$app/Contents/Info.plist" <<'EOF'
 <key>CFBundleExecutable</key><string>EasySession</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>4.1.0</string>
-<key>CFBundleVersion</key><string>36</string>
+<key>CFBundleVersion</key><string>37</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>

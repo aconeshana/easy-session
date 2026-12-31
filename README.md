@@ -52,7 +52,7 @@ printf '%s\n' '{"op":"logs"}' | HOME="$(mktemp -d)" dist/easysession
 
 运行 `bash smoke.sh` 将在临时目录创建独立 Git 仓库和工作树，使用合成的五类入口验证已构建的 SwiftUI 与 Go 助手。不会调用模型。
 
-Codex 桌面会话的原生状态确实改变且核验成功后，若桌面端仍在运行，可选「重启 Codex 以刷新列表」或「稍后」。新开的 app-server 无法判断桌面进程中的全部任务。请先检查所有 Codex 任务，勾选确认后点击「重启」。EasySession 请求正常退出，确认退出后再启动同一应用并核对新进程。拒绝或超时不会强杀。Antigravity App 的本地废纸篓状态不改变其原生归档，重启不会同步本地隐藏。
+Codex 桌面会话的原生状态确实改变且核验成功后，若桌面端仍在运行，可选「重启 Codex」或「稍后」。这两个操作只在桌面刷新尚未确认时出现。服务端项目已移除但桌面登记仍在时，重启可能仍保留该登记。新开的 app-server 无法判断桌面进程中的全部任务。请先检查所有 Codex 任务，勾选确认后点击「重启」。EasySession 请求正常退出，确认退出后再启动同一应用并核对新进程。拒绝或超时不会强杀。Antigravity App 的本地废纸篓状态不改变其原生归档，重启不会同步本地隐藏。
 
 「ORCA」表示本机 ORCA 的提供方与原生 ID 精确匹配，Codex 使用 threadId，Antigravity CLI 使用 nativeId。若有账号目录、工作目录等信息，还会核对本地存储及路径。Antigravity 桌面端不复用 CLI 的 ID。「ORCA 工作区」仅表示会话目录在 ORCA 的工作树登记中，且 Git 双向关联仍有效。Claude Code 缺少原生 ID 时只显示已核实的工作区。刷新时只读解析本地元数据，未知记录不推测，相同标题的会话仍按各自原生 ID 保留。
 

@@ -88,6 +88,7 @@ func syncOne(e *Env, row M, restore, remove bool) (result M) {
 	}
 	save(M{"nativeArchived": !restore, "path": after.S("path")})
 	result["nativeVerified"] = true
+	result["nativeChanged"] = active != restore
 	if restore && r.B("desktop") && pid != "" {
 		var removed M
 		for _, v := range logs {

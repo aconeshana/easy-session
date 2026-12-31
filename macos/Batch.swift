@@ -245,6 +245,9 @@ struct SyncNotice:View {
         HStack{
             VStack(alignment:.leading,spacing:2){
             Label(data.syncStatus,systemImage:data.syncFailures.isEmpty ? "archivebox":"exclamationmark.triangle")
+                if data.desktopListed {
+                    Text("侧栏仍有登记，重启后若仍显示，请从项目菜单移除。").font(.caption).foregroundStyle(Stone.muted)
+                }
             }
             if !data.syncFailures.isEmpty {
                 Button("详情"){details=true}.popover(isPresented:$details){
@@ -252,13 +255,13 @@ struct SyncNotice:View {
                 }
             }
             Spacer()
-            if restarting {ProgressView().controlSize(.small);Text("正在重启 Codex…")}
-            else if data.refreshSuggested && (guide || data.shots || running != nil) {
-                Button("重启 Codex 以刷新列表"){prepare()}
+            if data.restartingCodex {ProgressView().controlSize(.small);Text("正在重启 Codex…")}
+            else if data.offersRestart(running:guide || data.shots || running != nil) {
+                Button("重启 Codex"){prepare()}
                     .popover(isPresented:$guide,attachmentAnchor:.rect(.bounds),arrowEdge:.top){
-                        CompactConfirm(title:"重启 Codex",detail:"将正常退出并重新打开。",action:"重启",attestation:"已确认 Codex 没有进行中的任务",cancel:{guide=false}){restart()}
+                        CompactConfirm(title:"重启 Codex",detail:selectedApp?.localizedName=="ChatGPT" ? "将退出并重新打开包含 Codex 的 ChatGPT 应用。":"将正常退出并重新打开。",action:"重启",attestation:"已确认所有任务结束且工作已保存",cancel:{guide=false}){restart()}
                     }
-                Button("稍后"){data.refreshSuggested=false;data.syncStatus=""}
+                Button("稍后"){data.clearNotice()}
             }else{
                 Button{data.syncStatus=""}label:{Image(systemName:"xmark")}.buttonStyle(.plain).accessibilityLabel("关闭")
             }
@@ -266,21 +269,22 @@ struct SyncNotice:View {
         .onChange(of:data.demoTab){_,stage in if data.shots && stage=="RefreshGuide"{prepare()}}
     }
     @State private var guide=false
-    @State private var restarting=false
+
     @State private var selectedApp:NSRunningApplication?
     private var running:NSRunningApplication? {NSRunningApplication.runningApplications(withBundleIdentifier:"com.openai.codex").first}
     private func prepare(){selectedApp=running;guide=true}
     private func restart(){
         guide=false
-        guard !data.shots,!restarting else{return}
+        guard !data.shots,!data.restartingCodex else{return}
         guard let app=selectedApp,app.processIdentifier==running?.processIdentifier else{data.error=DesktopRestart.Failure.changed.rawValue;return}
-        restarting=true
+        data.restartingCodex=true
         Task { @MainActor in
-            defer{restarting=false}
+            defer{data.restartingCodex=false}
             do{
                 _=try await DesktopRestart.restart(app,checked:true)
                 data.refreshSuggested=false
                 data.syncStatus="Codex 已重新启动 · 请核对侧栏"
+                data.feedback=""
             }catch{
                 data.error=(error as? DesktopRestart.Failure)?.rawValue ?? "请手动打开 Codex"
             }

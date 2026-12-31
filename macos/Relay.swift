@@ -130,8 +130,58 @@ func run(_ input:Object,search:SearchStop?=nil,report:@escaping(String)->Void) t
             }
         }
     }
+    private func refreshSmoke()->Bool {
+        let s=Store()
+        let row:Object=["uid":"Codex/x","cwd":"/Example/Delta"]
+        s.rows=[row]
+        let cases:[(Object,Bool)]=[
+            (["ok":true,"nativeChanged":true,"project":"busy"],true),
+            (["ok":true,"nativeChanged":true,"project":"kept"],true),
+            (["ok":true,"nativeChanged":true,"project":"restored"],true),
+            (["ok":true,"project":"removed"],true),
+            (["ok":true,"project":"removed","desktopListed":true],true),
+            (["ok":true,"nativeChanged":true,"desktopRefreshed":true],false),
+            (["ok":true,"project":"absent"],false),
+            (["ok":false,"reason":"retry"],false),
+            (["ok":false,"nativeVerified":true,"nativeChanged":true],true)
+        ]
+        for (item,expected) in cases {
+            s.reportSync(["syncResults":[item]])
+            guard s.offersRestart(running:true)==expected,!s.offersRestart(running:false) else{return false}
+            s.restartingCodex=true
+            guard !s.offersRestart(running:true) else{return false}
+            s.restartingCodex=false
+            s.clearNotice()
+            guard !s.offersRestart(running:true),s.syncStatus.isEmpty else{return false}
+        }
+        s.reportWithdrawal(["target":"Codex","state":"已撤回"])
+        guard s.offersRestart(running:true) else{return false}
+        s.reportWithdrawal(["target":"Claude","state":"已撤回"])
+        guard !s.offersRestart(running:true) else{return false}
+        s.reportDeletion(["deleted":true],row:row)
+        guard s.offersRestart(running:true) else{return false}
+        s.reportDeletion(["deleted":true,"desktopRefreshed":true],row:row)
+        guard !s.offersRestart(running:true) else{return false}
+        s.reportSync(["syncResults":[] as [Object]])
+        return !s.offersRestart(running:true)
+    }
     private func countsSmoke(_ graph:[Object])->Bool {
         let sample=Store()
+        let probe:Object=["uid":"Codex/fixture","cwd":"/Demo/A"]
+        sample.rows=[probe]
+        sample.reportSync(["syncResults":[["uid":"Codex/fixture","ok":true,"project":"removed","desktopListed":true] as Object]])
+        guard sample.desktopListed,sample.refreshSuggested,sample.syncStatus.hasPrefix("A · ") else{return false}
+        sample.pick("Codex","/Demo/B")
+        guard !sample.desktopListed,!sample.refreshSuggested,sample.syncStatus.isEmpty else{return false}
+        sample.reportDeletion(["deleted":true,"desktopChanged":false],row:probe)
+        guard sample.refreshSuggested else{return false}
+        sample.reportDeletion(["uncertain":true],row:probe)
+        guard !sample.refreshSuggested,
+            Self.needsDesktopRefresh([["ok":true,"nativeChanged":true],["ok":false]]),
+            Self.needsDesktopRefresh([["nativeVerified":true,"nativeChanged":true,"ok":false]]),
+            !Self.needsDesktopRefresh([["ok":true,"nativeChanged":true,"desktopRefreshed":true]]),
+            !Self.needsDesktopRefresh([]) else{return false}
+        sample.rows=[];sample.clearNotice()
         let now=Int(Date().timeIntervalSince1970)
         for source in ["AG App","Codex","Claude","agy"] {
             for i in 0..<32 {
@@ -297,6 +347,7 @@ func run(_ input:Object,search:SearchStop?=nil,report:@escaping(String)->Void) t
                 ProjectScope(source:source,paths:[prefix+path]).members(rows).count==1,
                 ProjectScope(source:source,paths:["multi:example"]).members(rows).count==1 else{finish("native boundary failed");return}
         }
+        guard refreshSmoke() else {finish("Codex refresh fallback failed");return}
         guard countsSmoke(graph) else {finish("harness counts failed");return}
         DispatchQueue.main.asyncAfter(deadline:.now()+35){finish("Timeout "+self.error)}
         request(["op":"list"]) { all in
@@ -344,21 +395,52 @@ func run(_ input:Object,search:SearchStop?=nil,report:@escaping(String)->Void) t
     @Published var expandedRepos=Set<String>()
     @Published var syncStatus=""
     @Published var syncFailures=[String]()
+    @Published var desktopListed=false
+    @Published var restartingCodex=false
+    func offersRestart(running:Bool)->Bool {
+        !syncStatus.isEmpty && refreshSuggested && running && !restartingCodex
+    }
+    func clearNotice(){
+        refreshSuggested=false;desktopListed=false;syncFailures=[];syncStatus="";feedback=""
+    }
+    static func location(_ rows:[Object])->String {
+        let roots=Set(rows.map{$0.s("cwd")}.filter{!$0.isEmpty})
+        if roots.count>1{return String(roots.count)+" 个目录 · "}
+        guard let path=roots.first else{return ""}
+        return String((path as NSString).lastPathComponent.prefix(30))+" · "
+    }
+    func reportDeletion(_ result:Object, row:Object){
+        clearNotice()
+        refreshSuggested=result.yes("deleted") && !result.yes("desktopRefreshed")
+        syncStatus=Self.location([row])+(result.yes("deleted") ? "已从 Codex 永久删除 1 条归档":"结果未确认，请核对 Codex 归档")
+    }
+    func reportWithdrawal(_ receipt:Object) {
+        clearNotice()
+        guard receipt.s("target")=="Codex",receipt.s("state")=="已撤回" else{return}
+        refreshSuggested = !receipt.yes("desktopRefreshed")
+        syncStatus = Self.location([receipt])+"Codex 已撤回副本 · 已请求归档"
+    }
     func checkArchive(_ row:Object){
-        refreshSuggested=false;syncFailures=[];syncStatus="";feedback=""
+        clearNotice()
         request(["op":"checkArchive","id":row.s("id")]){result in
             guard let r=result as? Object, r["archived"] != nil else {self.error="无法核对归档状态";return}
             let state=r.yes("archived") ? "已归档":"未归档"
-            let project=r.yes("desktopListed") ? " · 服务端已移除，桌面仍登记。请在 Codex 侧栏项目菜单移除项目" : ["present":" · 服务端项目仍在","absent":" · 服务端已移除，桌面待核对","unknown":" · 项目待核对"][r.s("project")] ?? ""
-            self.syncStatus="Codex 数据 · "+state+project
+            self.desktopListed=r.yes("desktopListed")
+            self.refreshSuggested=r.yes("archived") || r.s("project")=="absent"
+            let project=self.desktopListed ? " · 服务端项目已移除" : ["present":" · 服务端项目仍在","absent":" · 服务端已移除，桌面待核对","unknown":" · 项目待核对"][r.s("project")] ?? ""
+            self.syncStatus=Self.location([row])+"Codex "+state+project
         }
     }
     static func needsDesktopRefresh(_ results:[Object])->Bool {
-        results.allSatisfy{$0.yes("ok")} && results.contains{$0.yes("desktopChanged")}
+        results.contains { item in
+            (item.yes("ok") || item.yes("nativeVerified")) && !item.yes("desktopRefreshed") &&
+            (item.yes("nativeChanged") || item.yes("desktopChanged") || item.s("project")=="removed" || item.yes("desktopListed"))
+        }
     }
     func reportSync(_ response:Object){
         let results=response["syncResults"] as? [Object] ?? []
         refreshSuggested=Self.needsDesktopRefresh(results)
+        desktopListed=results.contains{$0.yes("desktopListed")}
         syncFailures=results.filter{!$0.yes("ok")}.map{v in
             let title=rows.first{$0.s("uid")==v.s("uid")}?.displayTitle ?? v.s("uid")
             let stage=v.yes("nativeVerified") ? "会话已同步，项目待核对 · " : ""
@@ -367,10 +449,11 @@ func run(_ input:Object,search:SearchStop?=nil,report:@escaping(String)->Void) t
         guard !results.isEmpty else{syncStatus="";return}
         let count=results.filter{$0.yes("ok")}.count
         let removed=results.filter{$0.s("project")=="removed"}.count
-        syncStatus="Codex 数据已核验 "+String(count)+"/"+String(results.count)
-        if results.contains(where:{$0.yes("desktopListed")}){refreshSuggested=false;syncStatus+=" · 服务端已移除，桌面仍登记。请在 Codex 侧栏移除项目"}
+        let ids=Set(results.map{$0.s("uid")})
+        syncStatus=Self.location(rows.filter{ids.contains($0.s("uid"))})+"Codex 已核验 "+String(count)+"/"+String(results.count)
+        if desktopListed {syncStatus+=" · 服务端项目已移除"}
         else if removed>0{syncStatus+=" · 服务端已移除 "+String(removed)+" 个空项目关联 · 桌面待核对"}
-        else if results.contains(where:{$0.s("project")=="kept"}){syncStatus+=" · 已保留项目"}
+        else if results.contains(where:{["kept","busy"].contains($0.s("project"))}){syncStatus+=" · 已保留项目"}
         if !syncFailures.isEmpty {syncStatus+=" · 可在会话菜单重试"}
     }
     @Published var focus=false
@@ -403,6 +486,7 @@ func run(_ input:Object,search:SearchStop?=nil,report:@escaping(String)->Void) t
         }
     }
     func go(_ whereTo:String){
+        clearNotice()
         if destinations.contains(section) || section=="AG App" {savedProjects[section]=project}
         archiveFilter="全部";section=whereTo; query="";project="";period="全部时间";feedback="";error=""
         if tools.contains(where:{$0.s("src")==whereTo}) {
@@ -474,13 +558,12 @@ func run(_ input:Object,search:SearchStop?=nil,report:@escaping(String)->Void) t
         item["syncCodex"]=sync
         let move=r.s("src")=="Claude" && (["trash","syncClaude"].contains(action) || (action=="restore" && r.yes("claudeStored")))
         item["moveClaude"]=move
-        if action != "star" {syncStatus="";syncFailures=[];feedback=""}
+        if action != "star" {clearNotice()}
         if action=="deleteCodexArchive" {
             guard confirmed,r.officialArchive,r.s("src")=="Codex",!r.yes("indexOnly") else{return}
             request(["op":action,"row":r,"confirm":"delete-archived/"+r.s("id")]){response in
                 let result=response as? Object ?? [:]
-                self.refreshSuggested=result.yes("deleted") && result.yes("desktopChanged")
-                self.syncStatus=result.yes("deleted") ? "已从 Codex 永久删除 1 条归档":"结果未确认，请核对 Codex 归档"
+                self.reportDeletion(result,row:r)
                 self.load()
             }
             return
@@ -496,7 +579,7 @@ func run(_ input:Object,search:SearchStop?=nil,report:@escaping(String)->Void) t
         request(["op":"organize","action":action,"row":item,"removeEmpty":removeEmpty,"confirm":confirmed ? r.s("uid"):""]){value in
             if move {self.feedback=action=="restore" ? "已还原到 Claude Code":"已移出 Claude Code";self.load();return}
             if sync,let response=value as? Object {
-                self.feedback=action=="trash" ? "已移入废纸篓":""
+                self.feedback=action=="trash" ? "已移入本地废纸篓":""
                 self.reportSync(response)
                 self.load()
                 return
@@ -505,7 +588,7 @@ func run(_ input:Object,search:SearchStop?=nil,report:@escaping(String)->Void) t
                 self.rows[i]=updated
                 // Re-resolve children when a parent leaves or rejoins its section.
                 if r.s("src")=="AG App" && r.s("bucket") != updated.s("bucket") {self.load()}
-                self.feedback=["restore":"已恢复显示","trash":"已移入废纸篓"][action] ?? ""
+                self.feedback=["restore":"已恢复显示","trash":"仅移入本地废纸篓"][action] ?? ""
             }
         }
     }
@@ -882,7 +965,7 @@ struct Inspector:View {
                         CompactConfirm(title:"撤回此副本",detail:"请先关闭目标会话。Codex 将归档，其他副本移入本机收据目录。",action:"撤回",danger:true,cancel:{withdraw=false}){
                             withdraw=false
                             guard !data.shots else{return}
-                            data.request(["op":"undo","key":r.s("key")]){_ in data.panel=false;data.go("迁移记录");data.load()}
+                            data.request(["op":"undo","key":r.s("key")]){result in data.panel=false;data.go("迁移记录");data.reportWithdrawal(result as? Object ?? [:]);data.load()}
                         }
                     }
                 }

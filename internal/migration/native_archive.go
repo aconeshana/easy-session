@@ -139,6 +139,7 @@ func changeOriginal(e *Env, c desktop.RPC, row M, restore bool) (out M) {
 	c.Call(method, M{"threadId": id})
 	path := read()
 	Require(Within(path, e.Home+"/.codex/"+base) && Real(visibleThreads(c, !restore)[id]) == Real(path), "归档状态未确认")
+	out["nativeChanged"] = true
 	out["desktopChanged"] = desktopOrigin
 	out["ok"] = true
 	return
